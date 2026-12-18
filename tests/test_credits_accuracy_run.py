@@ -276,7 +276,10 @@ def test_load_credits_imports_the_tool_from_a_path(tmp_path: Path) -> None:
     assert cr.load_credits(tool).POLICY_FILE == "p"
 
 
-def test_measure_runs_the_corpus_through_the_in_process_api(tmp_path: Path) -> None:
+@pytest.mark.parametrize("usage_missing", [False, True])
+def test_measure_runs_the_corpus_through_the_in_process_api(
+    tmp_path: Path, monkeypatch, usage_missing: bool
+) -> None:
     # Fixture mode stands in for the provider: the wiring (env pinning, caller auth, the
     # injected TestClient post, scoring, unknown-spend tracking) runs with no paid call.
     fixture = _fixtures()[0]
@@ -293,8 +296,128 @@ def test_measure_runs_the_corpus_through_the_in_process_api(tmp_path: Path) -> N
     env.update(LLM_PROVIDER_MODE="fixture", FIXTURE_CANNED_TEXT=json.dumps(fixture["expected"]))
     import os
 
+    from llm import client as llm_client
+
+    real_complete = llm_client.FixtureClient.complete
+
+    def priced_complete(self, **kwargs):
+        # Stand in for a billed response: priced, or with usage missing (read as $0 tokens).
+        if usage_missing:
+            llm_client._token_count(SimpleNamespace(), "input_tokens", provider="openai")
+        result = real_complete(self, **kwargs)
+        return type(result)(**{**result.__dict__, "cost_usd": 0.01})
+
+    monkeypatch.setattr(llm_client.FixtureClient, "complete", priced_complete)
     before = dict(os.environ)
     report, unknown = cr.measure("invoice", "openai", [fixture], env, "caller")
     assert dict(os.environ) == before
     assert report.n_failures == 0 and report.overall_exact_match_rate == 1.0
-    assert unknown == 1  # fixture mode reports $0, which a paid run must not settle as free
+    # A non-zero total still hides an attempt billed without usage: that must stay unknown.
+    assert unknown == (1 if usage_missing else 0)
+
+
+def test_a_provider_bounded_anthropic_pool_without_models_uses_the_ledger_defaults(
+    tmp_path: Path,
+) -> None:
+    policy = json.loads(_policy(tmp_path).read_text())
+    policy["pools"]["ESTATE_ANTHROPIC_API_KEY_2"] = {"provider_bounded": True}
+    defaults = {"claude-sonnet-5-5": (3.0, 15.0)}
+    # Admission may pick the default-priced pool, so the bound must use its higher rates.
+    assert cr.model_prices(policy, "anthropic", "claude-sonnet-5-5", defaults) == (
+        Decimal("3.0"),
+        Decimal("15.0"),
+    )
+    with pytest.raises(ValueError, match="lists a price"):
+        cr.model_prices(policy, "anthropic", "claude-opus-5-5", defaults)
+
+
+def test_money_rounds_up_never_down() -> None:
+    assert cr.settled_spend(_report(cost_usd_total=0.0002501), 0) == Decimal("0.000251")
+    tiny = cr.exposure_bound(_fixtures()[:1], Decimal("0.0000001"), Decimal("0.0000001"))
+    assert tiny == Decimal("0.000001")
+
+
+def test_missing_provider_usage_is_counted_as_unknown_spend(tmp_path: Path) -> None:
+    from llm.client import _token_count
+
+    with cr.missing_usage_counter() as missing:
+        assert _token_count(SimpleNamespace(output_tokens=5), "output_tokens", provider="x") == 5
+        assert _token_count(SimpleNamespace(), "input_tokens", provider="openai") == 0
+    assert missing.count == 1
+    import logging
+
+    quiet = logging.getLogger("extract.llm")
+    quiet.setLevel(logging.ERROR)
+    try:
+        with cr.missing_usage_counter() as missing:
+            _token_count(SimpleNamespace(), "output_tokens", provider="anthropic")
+        assert missing.count == 1
+        assert quiet.level == logging.ERROR
+    finally:
+        quiet.setLevel(logging.NOTSET)
+
+
+def test_an_unreadable_openai_key_is_refused_before_any_reservation(tmp_path: Path) -> None:
+    credits = _credits(tmp_path)
+
+    def broken() -> str:
+        raise RuntimeError("DPAPI could not decrypt the key file")
+
+    credits.openai_key = broken
+    with pytest.raises(cr.AdmissionRefused, match="DPAPI"):
+        cr.run(
+            credits,
+            doc_type="invoice",
+            provider="openai",
+            model="gpt-6.1-terra",
+            live=True,
+            fixtures=_fixtures(),
+            out=lambda _: None,
+        )
+    assert "reserve" not in [name for name, _ in credits.calls]
+
+
+def test_a_bad_fixture_is_refused_before_admission(tmp_path: Path) -> None:
+    credits = _credits(tmp_path)
+    broken = [{**_fixtures()[0], "expected": {"not": "an invoice"}}]
+    with pytest.raises(cr.AdmissionRefused):
+        cr.run(
+            credits,
+            doc_type="invoice",
+            provider="anthropic",
+            model="claude-sonnet-5-5",
+            live=True,
+            fixtures=broken,
+            out=lambda _: None,
+        )
+    assert credits.calls == []
+
+
+def test_an_unwritable_report_is_refused_before_admission(tmp_path: Path, monkeypatch) -> None:
+    credits = _credits(tmp_path)
+    monkeypatch.setattr(cr, "load_credits", lambda _: credits)
+    out_dir = tmp_path / "is-a-directory"
+    out_dir.mkdir()
+    args = ["--provider", "anthropic", "--model", "claude-sonnet-5-5", "--live"]
+    assert cr.main([*args, "--out", str(out_dir)]) == 2
+    assert credits.calls == []
+
+
+def test_a_failure_after_reservation_is_never_reported_as_refused(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    credits = _credits(tmp_path)
+    monkeypatch.setattr(cr, "load_credits", lambda _: credits)
+
+    def disk_full(*_: Any) -> Any:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cr, "measure", disk_full)
+    monkeypatch.setattr(
+        cr.run, "__kwdefaults__", {**cr.run.__kwdefaults__, "measure_fn": disk_full}
+    )
+    with pytest.raises(OSError, match="disk full"):
+        cr.main(["--provider", "anthropic", "--model", "claude-sonnet-5-5", "--live"])
+    captured = capsys.readouterr()
+    assert "refused" not in captured.err
+    assert "hold r1 kept" in captured.out

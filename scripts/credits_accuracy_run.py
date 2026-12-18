@@ -26,21 +26,24 @@ import datetime as dt
 import hashlib
 import importlib.util
 import json
+import logging
 import os
 import secrets
 import sys
 import tempfile
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from types import ModuleType
 from typing import Any
 
+from harness.report_output import prepared_report
 from harness.run_accuracy import (
     FIXTURE_DIRS,
     Prediction,
     PredictionFailed,
+    _preflight_fixtures,
     live_predictor,
     load_reviewed_fixtures,
     run_accuracy,
@@ -54,9 +57,12 @@ CALLER = "extract_accuracy"
 DEFAULT_CREDITS_TOOL = Path.home() / ".claude" / "tools" / "api_credits.py"
 # The pipeline's per-attempt output ceiling (llm.pipeline.run_extraction max_tokens).
 MAX_OUTPUT_TOKENS = 4096
-# Upper bounds in bytes; a BPE token is at least one byte, so bytes bound input tokens.
+# Input is sized in bytes (a BPE token is at least one byte). The two allowances below are
+# estimates, not proofs; the service's own cap (EXTRACT_BUDGET_USD, set to the same bound)
+# is the second fence.
 _REQUEST_OVERHEAD_BYTES = 4096  # structured-output framing, role markers
-_RETRY_ERRORS_BYTES = 16384  # the strict-validation error summary appended on attempt 2
+_RETRY_ERRORS_BYTES = 16384  # allowance for the error summary appended on attempt 2
+_CENT_MICRO = Decimal("0.000001")
 _PROVIDERS = {
     "anthropic": {
         "prefix": "ANTHROPIC",
@@ -89,10 +95,17 @@ def load_credits(path: Path) -> ModuleType:
     return module
 
 
-def model_prices(policy: Mapping[str, Any], provider: str, model: str) -> tuple[Decimal, Decimal]:
+def model_prices(
+    policy: Mapping[str, Any],
+    provider: str,
+    model: str,
+    default_prices: Mapping[str, tuple[float, float]] | None = None,
+) -> tuple[Decimal, Decimal]:
     """The highest per-million input/output price for `model` across the caller's pools.
 
-    Fails loud when the caller is unregistered or no allowed pool lists the model: an
+    A provider-bounded Anthropic pool with no `models` uses the ledger's `ANTHROPIC_PRICE`
+    (`default_prices`), as admission does. Fails loud when the caller is unregistered or no
+    allowed pool prices the model: an
     unpriced model must never be bounded at a guessed rate.
     """
     caller = policy.get("callers", {}).get(CALLER)
@@ -101,7 +114,15 @@ def model_prices(policy: Mapping[str, Any], provider: str, model: str) -> tuple[
     pools = [p for p in _PROVIDERS[provider]["pools"] if p in caller.get("pools", [])]
     prices = []
     for pool in pools:
-        entry = policy.get("pools", {}).get(pool, {}).get("models", {}).get(model)
+        terms = policy.get("pools", {}).get(pool, {})
+        models = terms.get("models")
+        if models is None and provider == "anthropic" and terms.get("provider_bounded") is True:
+            # The ledger prices such a pool from its own Anthropic table; admission may pick it.
+            if model in (default_prices or {}):
+                default_in, default_out = (default_prices or {})[model]
+                prices.append((Decimal(str(default_in)), Decimal(str(default_out))))
+            continue
+        entry = (models or {}).get(model)
         if isinstance(entry, Mapping):
             prices.append(
                 (
@@ -136,7 +157,7 @@ def exposure_bound(
             total += (
                 Decimal(tokens_in) * price_in + Decimal(MAX_OUTPUT_TOKENS) * price_out
             ) / 1_000_000
-    return total.quantize(Decimal("0.000001"))
+    return total.quantize(_CENT_MICRO, rounding=ROUND_CEILING)
 
 
 def run_environment(
@@ -191,7 +212,35 @@ def settled_spend(report: AccuracyReport, unknown_spend: int) -> Decimal | None:
     """
     if unknown_spend or report.n_failed_cost_unknown:
         return None
-    return Decimal(str(report.cost_usd_total)).quantize(Decimal("0.000001"))
+    return Decimal(str(report.cost_usd_total)).quantize(_CENT_MICRO, rounding=ROUND_CEILING)
+
+
+class _MissingUsage(logging.Handler):
+    """Counts provider responses whose usage was absent and so priced at $0 (llm.client)."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.WARNING)
+        self.count = 0
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.count += bool(getattr(record, "usage_missing", False))
+
+
+@contextmanager
+def missing_usage_counter() -> Iterator[_MissingUsage]:
+    llm_logger = logging.getLogger("extract.llm")
+    handler = _MissingUsage()
+    saved = (llm_logger.level, llm_logger.disabled)
+    llm_logger.addHandler(handler)
+    if llm_logger.getEffectiveLevel() > logging.WARNING:
+        llm_logger.setLevel(logging.WARNING)
+    llm_logger.disabled = False
+    try:
+        yield handler
+    finally:
+        llm_logger.removeHandler(handler)
+        llm_logger.setLevel(saved[0])
+        llm_logger.disabled = saved[1]
 
 
 def admit(
@@ -204,11 +253,15 @@ def admit(
                 CALLER, str(bound), run_id=run_id, dry_run=dry_run
             )
             return key, receipt
-        if not dry_run and not credits.openai_credits():
-            raise AdmissionRefused("openai credits key file is not provisioned")
+        key = ""
+        if not dry_run:
+            if not credits.openai_credits():
+                raise AdmissionRefused("openai credits key file is not provisioned")
+            # Read before reserving: an unreadable key must not leave an orphaned hold.
+            key = credits.openai_key()
         receipt = credits.reserve("openai", CALLER, str(bound), run_id=run_id, dry_run=dry_run)
-        return ("" if dry_run else credits.openai_key()), receipt
-    except credits.Paused as exc:
+        return key, receipt
+    except (credits.Paused, RuntimeError) as exc:
         raise AdmissionRefused(str(exc)) from exc
 
 
@@ -221,7 +274,7 @@ def measure(
 ) -> tuple[AccuracyReport, int]:
     """Score the corpus through an in-process API; return the report and the unknown-spend count."""
     unknown = 0
-    with replaced_environment(env):
+    with replaced_environment(env), missing_usage_counter() as missing:
         # Import after the environment is pinned: api.main builds a default app at import.
         from fastapi.testclient import TestClient
 
@@ -246,7 +299,9 @@ def measure(
                 unknown += not prediction.cost_usd
                 return prediction
 
-            return run_accuracy(doc_type, provider, tracked, fixtures=fixtures), unknown
+            report = run_accuracy(doc_type, provider, tracked, fixtures=fixtures)
+            # A billed attempt without usage reads as $0 inside a non-zero total: unknown too.
+            return report, unknown + missing.count
 
 
 def run(
@@ -260,9 +315,14 @@ def run(
     measure_fn: Callable[..., tuple[AccuracyReport, int]] = measure,
     out: Callable[[str], None] = print,
 ) -> int:
-    policy = json.loads(Path(credits.POLICY_FILE).read_text(encoding="utf-8-sig"))
-    prices = model_prices(policy, provider, model)
-    bound = exposure_bound(fixtures, *prices)
+    try:
+        # Everything that can fail without spend fails here, before any reservation.
+        _preflight_fixtures(doc_type, fixtures)
+        policy = json.loads(Path(credits.POLICY_FILE).read_text(encoding="utf-8-sig"))
+        prices = model_prices(policy, provider, model, getattr(credits, "ANTHROPIC_PRICE", None))
+        bound = exposure_bound(fixtures, *prices)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise AdmissionRefused(str(exc)) from exc
     stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%SZ")
     run_id = f"extract-accuracy-{doc_type}-{provider}-{stamp}"
     out(
@@ -328,21 +388,34 @@ def main(argv: list[str] | None = None) -> int:
         lines.append(text)
         print(text)
 
+    target = args.out.resolve() if args.out is not None else None
     try:
-        code = run(
-            load_credits(args.credits_tool),
-            doc_type=args.doc_type,
-            provider=args.provider,
-            model=args.model,
-            live=args.live,
-            fixtures=fixtures,
-            out=out,
-        )
-    except (AdmissionRefused, ValueError, FileNotFoundError) as exc:
+        credits = load_credits(args.credits_tool)
+        # Reserve a writable report sink before any reservation or spend.
+        with prepared_report(target) as sink:
+            code = run(
+                credits,
+                doc_type=args.doc_type,
+                provider=args.provider,
+                model=args.model,
+                live=args.live,
+                fixtures=fixtures,
+                out=out,
+            )
+            if target is not None and sink is not None:
+                sink.path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                if sink.mode is not None:
+                    sink.path.chmod(sink.mode)
+                sink.path.replace(target)
+    except AdmissionRefused as exc:
+        # Only raised before a reservation exists: nothing is held or spent.
         print(f"credits run refused: {exc}", file=sys.stderr)
         return 2
-    if args.out is not None:
-        args.out.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    except OSError as exc:
+        if any(line.startswith("Reserved ") for line in lines):
+            raise  # after a reservation: never report it as a refusal
+        print(f"credits run refused: {exc}", file=sys.stderr)
+        return 2
     return code
 
 
