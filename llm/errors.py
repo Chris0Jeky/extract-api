@@ -27,6 +27,15 @@ class ProviderTimeout(ProviderError):
     """The provider call timed out (maps to provider_timeout / 504)."""
 
 
+class ProviderUnavailable(ProviderError):
+    """The provider is down: a 5xx answer or no connection at all.
+
+    Still a provider_error (502) at the API. It is split out so the failover client can tell
+    an outage, which another provider may serve, from a refusal, a truncation or a 4xx, which
+    another provider must not paper over.
+    """
+
+
 class ProviderRefusal(ProviderError):
     """The model refused to answer (a refusal content part was returned)."""
 
