@@ -199,7 +199,10 @@ def test_deploy_waits_for_http_200_and_revision_and_gates_fixture_smoke() -> Non
     ready = _step(job, "Verify the deployed revision")["run"]
     assert "SECONDS + 600" in ready
     assert '[[ "$status" == 200 ]]' in ready
-    assert ".revision == $revision and .caller_auth_configured == true" in ready
+    assert (
+        ".revision == $revision and .caller_auth_configured == true"
+        " and .budget_configured == true" in ready
+    )
     assert "gh workflow run deploy.yml -f revision=%s -f target=%s" in ready
     assert "exit 1" in ready
     smoke = _step(job, "Verify one deterministic fixture extraction")
@@ -271,17 +274,27 @@ sleep() { SECONDS=601; }
     )
 
 
+_CAPPED = {"budget_configured": True}
+
+
 @pytest.mark.parametrize(
     ("status", "body", "accepted"),
     [
-        (200, {"revision": "a" * 40, "caller_auth_configured": True}, True),
-        (200, {"revision": "a" * 40, "caller_auth_configured": False}, False),
-        (200, {"revision": "a" * 40}, False),
-        (200, {"revision": "a" * 40, "caller_auth_configured": "true"}, False),
-        (200, {"revision": "a" * 40, "caller_auth_configured": 1}, False),
-        (200, {"revision": "a" * 40, "caller_auth_configured": None}, False),
-        (200, {"revision": "b" * 40, "caller_auth_configured": True}, False),
-        (500, {"revision": "a" * 40, "caller_auth_configured": True}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": True, **_CAPPED}, True),
+        (200, {"revision": "a" * 40, "caller_auth_configured": False, **_CAPPED}, False),
+        (200, {"revision": "a" * 40, **_CAPPED}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": "true", **_CAPPED}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": 1, **_CAPPED}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": None, **_CAPPED}, False),
+        (200, {"revision": "b" * 40, "caller_auth_configured": True, **_CAPPED}, False),
+        (500, {"revision": "a" * 40, "caller_auth_configured": True, **_CAPPED}, False),
+        # The local/dev opt-out passes readiness but must never pass a deploy.
+        (
+            200,
+            {"revision": "a" * 40, "caller_auth_configured": True, "budget_configured": False},
+            False,
+        ),
+        (200, {"revision": "a" * 40, "caller_auth_configured": True}, False),
     ],
 )
 def test_deploy_requires_the_requested_revision_with_auth_configured(

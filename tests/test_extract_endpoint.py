@@ -507,3 +507,16 @@ def test_live_extract_without_a_cap_fails_closed_before_any_provider_call(monkey
     )
     assert _post(opted_out).status_code == 200
     assert fake.calls == 1
+
+
+def test_fixture_mode_extracts_without_a_cap(monkeypatch):
+    # Fixture mode cannot spend, so the live-mode cap gate must not apply to it.
+    from api.budget import BudgetGuard
+
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "fixture")
+    monkeypatch.setenv("FIXTURE_CANNED_TEXT", VALID_JSON)
+    monkeypatch.delenv("EXTRACT_BUDGET_UNCAPPED", raising=False)
+    client = TestClient(
+        create_app(budget=BudgetGuard(0.0)), raise_server_exceptions=False, headers=AUTH
+    )
+    assert _post(client).status_code == 200

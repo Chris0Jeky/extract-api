@@ -188,7 +188,7 @@ jobs:
                 -o "$RUNNER_TEMP/ready.json" -w '%{http_code}') &&
                 [[ "$status" == 200 ]] &&
                 jq -e --arg revision "$REVISION" \
-                  '.revision == $revision and .caller_auth_configured == true' \
+                  '.revision == $revision and .caller_auth_configured == true and .budget_configured == true' \
                   "$RUNNER_TEMP/ready.json" > /dev/null; then
               printf 'Verified deployed revision: `%s`\n' "$REVISION" >> "$GITHUB_STEP_SUMMARY"
               exit 0

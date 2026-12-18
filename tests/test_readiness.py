@@ -141,3 +141,12 @@ def test_fixture_mode_needs_no_cap(store, monkeypatch):
     resp = TestClient(create_app(idempotency_store=store)).get("/readyz")
     assert resp.status_code == 200
     assert resp.json()["budget_configured"] is False
+
+
+def test_live_mode_with_an_explicit_zero_cap_is_not_ready(store, monkeypatch):
+    # 0 means no cap; it is not an implicit opt-out.
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "live")
+    monkeypatch.delenv("EXTRACT_BUDGET_UNCAPPED", raising=False)
+    monkeypatch.setenv("EXTRACT_BUDGET_USD", "0")
+    client = TestClient(create_app(idempotency_store=store), raise_server_exceptions=False)
+    assert client.get("/readyz").status_code == 500

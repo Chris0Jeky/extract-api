@@ -129,8 +129,10 @@ A 401 body is `{"error":"unauthorized",...}` with `WWW-Authenticate: Bearer`, fo
 or wrong key alike. A 500 `internal_error` on `/v1/extract` with the detail "not configured to serve
 extractions" means `EXTRACT_API_KEY_SHA256S` holds no hash: the log line `holds no key hash` says so
 at startup. Fix the secret; nothing else is wrong.
-A 500 `internal_error` means the store cannot write. The log line `readiness probe failed` names the
-cause: no disk at `/data` ("not on a persistent mount"), or a disk the app cannot write. The
+A 500 `internal_error` from `/readyz` means the store cannot write or, in live mode, no spend cap is
+set. The log line `readiness probe failed` names the cause: no disk at `/data` ("not on a persistent
+mount"), a disk the app cannot write, or "live mode without a spend cap" (set `EXTRACT_BUDGET_USD`).
+The deploy also requires `"budget_configured":true`, so the local/dev opt-out never passes it. The
 `idempotency_store_id` should stay the same across deploys; a new one means the disk was replaced
 and the 24-hour replay window restarted.
 
