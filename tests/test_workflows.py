@@ -478,7 +478,8 @@ def test_no_workflow_merges_a_pull_request() -> None:
     # workflow cannot run; a workflow merge would skip its exact-head and journal checks.
     for path in sorted(_WORKFLOWS.glob("*.y*ml")):
         text = path.read_text(encoding="utf-8")
-        assert not re.search(_MERGES_OR_APPROVES, text, flags=re.IGNORECASE | re.MULTILINE), path.name
+        flags = re.IGNORECASE | re.MULTILINE
+        assert not re.search(_MERGES_OR_APPROVES, text, flags=flags), path.name
 
 
 def test_dependabot_triage_only_comments() -> None:
@@ -497,12 +498,12 @@ def test_dependabot_triage_only_comments() -> None:
     assert "estate_merge.py" in eligible["run"]
     # Only patch/minor and only development or transitive dependencies are marked eligible.
     assert eligible["if"].split() == [
-        "contains(fromJSON('[\"version-update:semver-patch\",",
-        "\"version-update:semver-minor\"]'),",
+        'contains(fromJSON(\'["version-update:semver-patch",',
+        '"version-update:semver-minor"]\'),',
         "steps.meta.outputs.update-type)",
         "&&",
-        "contains(fromJSON('[\"direct:development\",",
-        "\"indirect\"]'),",
+        'contains(fromJSON(\'["direct:development",',
+        '"indirect"]\'),',
         "steps.meta.outputs.dependency-type)",
     ]
 
@@ -515,6 +516,8 @@ def test_deploy_refuses_a_revision_without_the_spend_cap_guard_before_deploying(
     assert index > job["steps"].index(checkout)
     for name in ("Deploy the digest to Render", "Update Railway source and deploy the digest"):
         assert index < job["steps"].index(_step(job, name))
+    assert "grep -q 'budget.require_for_live()' api/main.py" in guard["run"]
+    assert "exit 1" in guard["run"]
     # The guard's marker must exist in this revision, or every deploy of it would be refused.
     assert "budget.require_for_live()" in (_ROOT / "api" / "main.py").read_text(encoding="utf-8")
 
