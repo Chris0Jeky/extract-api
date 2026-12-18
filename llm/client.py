@@ -583,6 +583,20 @@ def _provider_client(name: str) -> LLMClient:
     return AnthropicClient()
 
 
+def _ready_alternate(name: str) -> LLMClient:
+    """Build the fallback client and refuse one that could not serve: construction alone
+    accepts a missing key or model and would defer that failure to the first outage."""
+    client = _provider_client(name)
+    prefix = name.upper()
+    if not getattr(client, "api_key", None):
+        raise ValueError(
+            f"LLM_FALLBACK_PROVIDER={name!r} has no API key ({prefix}_API_KEY or LLM_API_KEY)"
+        )
+    if not client.model:
+        raise ValueError(f"LLM_FALLBACK_PROVIDER={name!r} has no model ({prefix}_MODEL)")
+    return client
+
+
 def _fallback_provider(primary: str) -> str | None:
     """LLM_FALLBACK_PROVIDER: the provider that serves a `default` request in an outage."""
     raw = os.environ.get("LLM_FALLBACK_PROVIDER") or None
@@ -621,7 +635,7 @@ def get_client(provider: str) -> LLMClient:
             return primary
         # Built eagerly, so a misconfigured alternate (no key, no prices) fails every request
         # loudly now rather than surfacing for the first time in the middle of an outage.
-        return FailoverClient(primary, _provider_client(fallback))
+        return FailoverClient(primary, _ready_alternate(fallback))
     # Name the EFFECTIVE bad value (`resolved`), not `provider`: on the "default" path `provider`
     # is the literal "default" (a valid request value) while `resolved` holds the actual offending
     # token, so interpolating `provider` would send a misconfigured LLM_DEFAULT_PROVIDER diagnosis

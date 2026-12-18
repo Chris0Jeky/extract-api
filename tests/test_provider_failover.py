@@ -117,6 +117,13 @@ def _install_anthropic(monkeypatch, calls: _Calls, *, raises: BaseException | No
     )
 
 
+@pytest.fixture(autouse=True)
+def _models(monkeypatch):
+    # The fallback is refused without a model, so both providers name one here.
+    monkeypatch.setenv("OPENAI_MODEL", "gpt-test")
+    monkeypatch.setenv("ANTHROPIC_MODEL", "claude-test")
+
+
 @pytest.fixture
 def live(monkeypatch):
     monkeypatch.delenv("LLM_PROVIDER_MODE", raising=False)
@@ -370,3 +377,21 @@ def test_the_access_line_names_who_served_after_a_failover(monkeypatch, live, ca
     (access,) = [r for r in caplog.records if r.name == "extract.access"]
     assert access.provider == "anthropic"
     assert access.failed_over_from == "openai"
+
+
+@pytest.mark.parametrize(
+    ("unset", "match"),
+    [("ANTHROPIC_MODEL", "no model"), ("ANTHROPIC_API_KEY", "no API key")],
+)
+def test_a_fallback_without_key_or_model_fails_loud(monkeypatch, unset, match):
+    # Construction accepts a missing key or model; the fallback must not hide that until an
+    # outage (Codex review on #222).
+    monkeypatch.delenv("LLM_PROVIDER_MODE", raising=False)
+    monkeypatch.delenv("LLM_DEFAULT_PROVIDER", raising=False)
+    monkeypatch.setenv("LLM_FALLBACK_PROVIDER", "anthropic")
+    monkeypatch.setenv("GATEWAY_BYPASS", "1")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-anthropic-key")
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv(unset)
+    with pytest.raises(ValueError, match=match):
+        get_client("default")
