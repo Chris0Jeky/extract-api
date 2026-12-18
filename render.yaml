@@ -47,7 +47,8 @@ services:
       # of 40 was OOM-killed at 8 in flight; 4 peaked at 351 MiB (docs/ops/SIZING.md).
       - key: EXTRACT_MAX_CONCURRENCY
         value: "4"
-      # Process-lifetime spend cap (api/budget.py). Set, never unset: unset disables the guard.
+      # Process-lifetime spend cap (api/budget.py). Set, never unset: live mode without it is
+      # not ready and refuses extractions.
       - key: EXTRACT_BUDGET_USD
         value: "2.00"
       - key: LLM_REQUEST_TIMEOUT_S

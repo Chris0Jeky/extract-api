@@ -484,6 +484,43 @@ def test_default_store_is_built_lazily_from_env(monkeypatch, tmp_path):
     assert (tmp_path / "default.sqlite").exists()  # built on first keyed use, in the tmp dir
 
 
+def test_live_extract_without_a_cap_fails_closed_before_any_provider_call(monkeypatch):
+    # Even where the platform does not gate on /readyz (compose checks /healthz), a live
+    # extraction with no spend cap and no named opt-out refuses before spending.
+    from api.budget import BudgetGuard
+
+    monkeypatch.delenv("LLM_PROVIDER_MODE", raising=False)
+    fake = _FakeClient([VALID_JSON])
+    monkeypatch.setattr("api.main.get_client", lambda provider: fake)
+    client = TestClient(
+        create_app(budget=BudgetGuard(0.0)), raise_server_exceptions=False, headers=AUTH
+    )
+    resp = _post(client)
+    assert resp.status_code == 500
+    assert resp.json()["error"] == "internal_error"
+    assert fake.calls == 0
+
+    opted_out = TestClient(
+        create_app(budget=BudgetGuard(0.0, uncapped=True)),
+        raise_server_exceptions=False,
+        headers=AUTH,
+    )
+    assert _post(opted_out).status_code == 200
+    assert fake.calls == 1
+
+
+def test_fixture_mode_extracts_without_a_cap(monkeypatch):
+    # Fixture mode cannot spend, so the live-mode cap gate must not apply to it.
+    from api.budget import BudgetGuard
+
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "fixture")
+    monkeypatch.setenv("FIXTURE_CANNED_TEXT", VALID_JSON)
+    client = TestClient(
+        create_app(budget=BudgetGuard(0.0)), raise_server_exceptions=False, headers=AUTH
+    )
+    assert _post(client).status_code == 200
+
+
 class _GatedClient:
     """Provider double whose first call blocks until released, counting every call."""
 
