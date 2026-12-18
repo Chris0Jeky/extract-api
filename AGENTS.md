@@ -5,7 +5,7 @@ Authoritative rulebook for anyone (human or agent) working in extract-api.
 and defers to this file. Precedence: an explicit instruction from Chris > this
 file > inline code comments.
 
-Review, merge, and commit policy has one home: the twelve global laws in
+Review, merge, and commit policy has one home: the global laws in
 `~/.claude/rules/laws.md` (Codex: `~/.codex/AGENTS.md`), applied at this repo's declared tier (**T2**,
 `.agent-harness/tier.json`). Nothing here restates it.
 
@@ -21,7 +21,7 @@ py -3 ~/.claude/tools/estate_merge.py Chris0Jeky/extract-api <N> --head <40-char
 It merges only that exact head, after the aging floor and green CI, refuses a protected path
 without an escalated review, and journals who merged. `.github/workflows/dependabot-triage.yml`
 only comments on Dependabot PRs: patch/minor development and transitive bumps are eligible for
-that merge once CI is green and the review its size needs under global law 2g is done (a
+that merge once CI is green and the review its size needs under global law 3g is done (a
 grouped lockfile bump can exceed the no-review tier); majors and direct-production bumps need a
 review first. Before the first merge after this route landed, confirm no Dependabot PR still
 carries an auto-merge the retired workflow queued (`autoMergeRequest` in `gh pr list --json`). Sweep them
