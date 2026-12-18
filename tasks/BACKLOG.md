@@ -8,6 +8,14 @@ conventional commits.
 This file is also the human-action backlog (`human_todo` in
 `.agent-harness/tier.json`); only Chris ticks its human-blocked items.
 
+## Owner inbox
+
+Generated from the agent-hq decision inbox, the only source for these items. Answer in the estate cockpit or in chat; agents regenerate the list with `py -3 scripts/decisions.py render --write <this file> --repo <id>` in agent-hq, never by hand.
+
+<!-- owner-inbox:begin (generated from agent-hq decisions; do not edit) -->
+No open owner decisions in the agent-hq inbox for this repository.
+<!-- owner-inbox:end -->
+
 ## M0 - kickoff (DONE)
 
 - [x] **T00 Scaffold + config + stubs.** pyproject (pinned, ADR 0001), Makefile,
