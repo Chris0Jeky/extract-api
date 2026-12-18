@@ -21,7 +21,10 @@ py -3 ~/.claude/tools/estate_merge.py Chris0Jeky/extract-api <N> --head <40-char
 It merges only that exact head, after the aging floor and green CI, refuses a protected path
 without an escalated review, and journals who merged. `.github/workflows/dependabot-triage.yml`
 only comments on Dependabot PRs: patch/minor development and transitive bumps are eligible for
-that merge once CI is green; majors and direct-production bumps need a review first. Sweep them
+that merge once CI is green and the review its size needs under global law 2g is done (a
+grouped lockfile bump can exceed the no-review tier); majors and direct-production bumps need a
+review first. Before the first merge after this route landed, confirm no Dependabot PR still
+carries an auto-merge the retired workflow queued (`autoMergeRequest` in `gh pr list --json`). Sweep them
 at a workflow checkpoint with `gh pr list --author app/dependabot`. No workflow may merge a PR
 (`tests/test_workflows.py` pins it).
 

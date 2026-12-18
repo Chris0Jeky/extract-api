@@ -3,7 +3,7 @@
 # which merges only the exact head, after the aging floor and green CI, and journals the
 # merging model and runtime. A workflow cannot run that tool (it lives on the agent host),
 # so this job only marks the route: patch/minor development and transitive bumps are
-# eligible for an agent merge once CI is green; majors and direct-production bumps need a
+# eligible for an agent merge once CI is green and the review its size needs is done; majors and direct-production bumps need a
 # review first. tests/test_workflows.py pins that no workflow merges a PR.
 name: dependabot-triage
 
@@ -26,7 +26,7 @@ jobs:
           contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
           && contains(fromJSON('["direct:development", "indirect"]'), steps.meta.outputs.dependency-type)
         run: |
-          gh pr comment "$PR_URL" --body "Patch/minor development or transitive bump: eligible for an agent merge through estate_merge.py once CI is green (AGENTS.md, Dependabot)."
+          gh pr comment "$PR_URL" --body "Patch/minor development or transitive bump: eligible for an agent merge through estate_merge.py once CI is green and the review its size needs is done (AGENTS.md, Dependabot)."
         env:
           PR_URL: ${{ github.event.pull_request.html_url }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
