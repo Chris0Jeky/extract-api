@@ -294,6 +294,8 @@ def test_measure_runs_the_corpus_through_the_in_process_api(
         db_path=str(tmp_path / "m.sqlite"),
     )
     env.update(LLM_PROVIDER_MODE="fixture", FIXTURE_CANNED_TEXT=json.dumps(fixture["expected"]))
+    # The service may run quiet: the unknown-spend signal must not depend on its log level.
+    env["LOG_LEVEL"] = "ERROR"
     import os
 
     from llm import client as llm_client
@@ -337,24 +339,16 @@ def test_money_rounds_up_never_down() -> None:
     assert tiny == Decimal("0.000001")
 
 
-def test_missing_provider_usage_is_counted_as_unknown_spend(tmp_path: Path) -> None:
-    from llm.client import _token_count
+def test_missing_provider_usage_is_counted_as_unknown_spend() -> None:
+    from llm import client as llm_client
 
+    real = llm_client._token_count
     with cr.missing_usage_counter() as missing:
-        assert _token_count(SimpleNamespace(output_tokens=5), "output_tokens", provider="x") == 5
-        assert _token_count(SimpleNamespace(), "input_tokens", provider="openai") == 0
+        usage = SimpleNamespace(output_tokens=5)
+        assert llm_client._token_count(usage, "output_tokens", provider="x") == 5
+        assert llm_client._token_count(SimpleNamespace(), "input_tokens", provider="openai") == 0
     assert missing.count == 1
-    import logging
-
-    quiet = logging.getLogger("extract.llm")
-    quiet.setLevel(logging.ERROR)
-    try:
-        with cr.missing_usage_counter() as missing:
-            _token_count(SimpleNamespace(), "output_tokens", provider="anthropic")
-        assert missing.count == 1
-        assert quiet.level == logging.ERROR
-    finally:
-        quiet.setLevel(logging.NOTSET)
+    assert llm_client._token_count is real
 
 
 def test_an_unreadable_openai_key_is_refused_before_any_reservation(tmp_path: Path) -> None:

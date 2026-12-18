@@ -26,7 +26,6 @@ import datetime as dt
 import hashlib
 import importlib.util
 import json
-import logging
 import os
 import secrets
 import sys
@@ -35,7 +34,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 from harness.report_output import prepared_report
@@ -215,32 +214,28 @@ def settled_spend(report: AccuracyReport, unknown_spend: int) -> Decimal | None:
     return Decimal(str(report.cost_usd_total)).quantize(_CENT_MICRO, rounding=ROUND_CEILING)
 
 
-class _MissingUsage(logging.Handler):
-    """Counts provider responses whose usage was absent and so priced at $0 (llm.client)."""
-
-    def __init__(self) -> None:
-        super().__init__(logging.WARNING)
-        self.count = 0
-
-    def emit(self, record: logging.LogRecord) -> None:
-        self.count += bool(getattr(record, "usage_missing", False))
-
-
 @contextmanager
-def missing_usage_counter() -> Iterator[_MissingUsage]:
-    llm_logger = logging.getLogger("extract.llm")
-    handler = _MissingUsage()
-    saved = (llm_logger.level, llm_logger.disabled)
-    llm_logger.addHandler(handler)
-    if llm_logger.getEffectiveLevel() > logging.WARNING:
-        llm_logger.setLevel(logging.WARNING)
-    llm_logger.disabled = False
+def missing_usage_counter() -> Iterator[SimpleNamespace]:
+    """Count provider usage fields read as absent (priced at $0, llm.client) during the run.
+
+    Wraps the client's own usage reader rather than listening to logs: the service
+    reconfigures logging at startup, and a money signal must not depend on a log level.
+    """
+    from llm import client as llm_client
+
+    real = llm_client._token_count
+    counter = SimpleNamespace(count=0)
+
+    def counting(usage: object, field: str, *, provider: str) -> int:
+        if getattr(usage, field, None) is None:
+            counter.count += 1
+        return real(usage, field, provider=provider)
+
+    llm_client._token_count = counting
     try:
-        yield handler
+        yield counter
     finally:
-        llm_logger.removeHandler(handler)
-        llm_logger.setLevel(saved[0])
-        llm_logger.disabled = saved[1]
+        llm_client._token_count = real
 
 
 def admit(
