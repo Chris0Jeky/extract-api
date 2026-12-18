@@ -116,7 +116,7 @@ validation failures are not stored, so their keys remain retryable.
 curl -s https://<service>.onrender.com/readyz
 ```
 
-Ready looks like `{"status":"ready","revision":"<sha>","idempotency_store_id":"<id>","provider_mode":"fixture","caller_auth_configured":true}`.
+Ready looks like `{"status":"ready","revision":"<sha>","idempotency_store_id":"<id>","provider_mode":"fixture","caller_auth_configured":true,"budget_configured":true,"budget_uncapped_opt_out":false}`.
 `caller_auth_configured` reports whether the service loaded at least one caller-key hash at
 startup; it exposes no key or hash material. An empty configuration reports `false` while
 the store probe can still return 200, so deployment verification requires `true` explicitly.
@@ -131,8 +131,10 @@ A 401 body is `{"error":"unauthorized",...}` with `WWW-Authenticate: Bearer`, fo
 or wrong key alike. A 500 `internal_error` on `/v1/extract` with the detail "not configured to serve
 extractions" means `EXTRACT_API_KEY_SHA256S` holds no hash: the log line `holds no key hash` says so
 at startup. Fix the secret; nothing else is wrong.
-A 500 `internal_error` means the store cannot write. The log line `readiness probe failed` names the
-cause: no disk at `/data` ("not on a persistent mount"), or a disk the app cannot write. The
+A 500 `internal_error` from `/readyz` means the store cannot write or, in live mode, no spend cap is
+set. The log line `readiness probe failed` names the cause: no disk at `/data` ("not on a persistent
+mount"), a disk the app cannot write, or "live mode without a spend cap" (set `EXTRACT_BUDGET_USD`).
+The local/dev opt-out `EXTRACT_BUDGET_UNCAPPED=1` never makes live mode ready. The
 `idempotency_store_id` should stay the same across deploys; a new one means the disk was replaced
 and the 24-hour replay window restarted.
 
@@ -155,13 +157,16 @@ spend on your provider account. When it does:
    `EXTRACT_API_KEY_SHA256S` set. For failover, configure both providers and set
    `LLM_FALLBACK_PROVIDER` to the one that is not `LLM_DEFAULT_PROVIDER` (`.env.example`).
    A failed-over call can take up to twice `LLM_REQUEST_TIMEOUT_S` x (`LLM_MAX_RETRIES` + 1) before
-   it answers; the access line's `failed_over_from` names the provider that was down. Keep `EXTRACT_BUDGET_USD` set: it caps spend per process
-   lifetime (it resets on every restart), and unset disables it.
+   it answers; the access line's `failed_over_from` names the provider that was down. Keep
+   `EXTRACT_BUDGET_USD` set: it caps spend per process lifetime (it resets on every restart). In
+   live mode an unset or 0 cap fails closed: `/readyz` answers 500 and `/v1/extract` refuses before
+   any provider call. Never set `EXTRACT_BUDGET_UNCAPPED` on a deploy; it is the local/dev opt-out.
 3. Saving environment changes redeploys the service, and Render does not document whether that
    redeploy keeps the digest the deploy hook set or re-pulls the service's `:main` tag. So
    re-run the deploy workflow (section 2) with the revision you mean to run: it pins the digest
    and verifies it.
-4. Check `/readyz` reports `"provider_mode":"live"` and `"caller_auth_configured":true`,
+4. Check `/readyz` reports `"provider_mode":"live"`, `"caller_auth_configured":true` and
+   `"budget_configured":true`,
    then make one real extraction yourself and
    read its `extract.access` log line for `result`, `cost_usd` and `duration_ms`.
 
@@ -236,6 +241,8 @@ from the repository, so for the promoted image set the same values in the dashbo
    `/readyz`, restart on failure, no sleeping.
 4. Variables: the same names and values as `render.yaml`'s `envVars`, including fixture mode,
    `EXTRACT_MAX_CONCURRENCY=4` for a 512 MB limit (16 at 1 GB) and `EXTRACT_BUDGET_USD`.
+   `railway.json` cannot carry variables, so the cap lives only here; live mode without it is
+   not ready.
 5. GitHub `production` environment: secret `RAILWAY_PROJECT_TOKEN` (a project token: the narrowest
    Railway credential), variables `RAILWAY_SERVICE_ID` and `RAILWAY_ENVIRONMENT_ID`, plus the same
    `EXTRACT_API_BASE_URL` and `EXTRACT_API_SMOKE_MODE`. Then deploy with `-f target=railway`.

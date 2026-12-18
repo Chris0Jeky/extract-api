@@ -68,7 +68,7 @@ This file is also the human-action backlog (`human_todo` in
   client; `default` resolves via env; test covers openai/anthropic/default end-to-end.
 - [x] **T11 `api/idempotency.py` + SQLite store.** (PR #40) key+sha256 storage (WAL,
   first-writer-wins); replay on match (`replayed:true`, no model call); 409 on hash
-  mismatch; 24h TTL (lazy expiry + `sweep()`); tests for replay, conflict, expiry.
+  mismatch; 24h TTL (lazy expiry + `sweep()`, run on open and hourly from `put`); tests for replay, conflict, expiry.
 - [x] **T12 Wire idempotency into the endpoint + extend smoke.** (PR #41) store checked
   before any model call; integration test for one-call-then-replayed and the 409;
   `make smoke` extended with the replay + 409 assertions.

@@ -54,4 +54,6 @@ ARG EXTRACT_API_REVISION=unknown
 ENV EXTRACT_API_REVISION=${EXTRACT_API_REVISION}
 
 ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
-CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8200", "--no-access-log"]
+# One worker, pinned: the in-flight idempotency lock is per process (api/idempotency.py
+# KeyLocks), and an explicit --workers also overrides a platform's WEB_CONCURRENCY.
+CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8200", "--workers", "1", "--no-access-log"]

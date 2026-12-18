@@ -482,3 +482,140 @@ def test_default_store_is_built_lazily_from_env(monkeypatch, tmp_path):
     assert second.json()["meta"]["replayed"] is True
     assert fake.calls == 1
     assert (tmp_path / "default.sqlite").exists()  # built on first keyed use, in the tmp dir
+
+
+def test_live_extract_without_a_cap_fails_closed_before_any_provider_call(monkeypatch):
+    # Even where the platform does not gate on /readyz (compose checks /healthz), a live
+    # extraction with no spend cap and no named opt-out refuses before spending.
+    from api.budget import BudgetGuard
+
+    monkeypatch.delenv("LLM_PROVIDER_MODE", raising=False)
+    fake = _FakeClient([VALID_JSON])
+    monkeypatch.setattr("api.main.get_client", lambda provider: fake)
+    client = TestClient(
+        create_app(budget=BudgetGuard(0.0)), raise_server_exceptions=False, headers=AUTH
+    )
+    resp = _post(client)
+    assert resp.status_code == 500
+    assert resp.json()["error"] == "internal_error"
+    assert fake.calls == 0
+
+    opted_out = TestClient(
+        create_app(budget=BudgetGuard(0.0, uncapped=True)),
+        raise_server_exceptions=False,
+        headers=AUTH,
+    )
+    assert _post(opted_out).status_code == 200
+    assert fake.calls == 1
+
+
+def test_fixture_mode_extracts_without_a_cap(monkeypatch):
+    # Fixture mode cannot spend, so the live-mode cap gate must not apply to it.
+    from api.budget import BudgetGuard
+
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "fixture")
+    monkeypatch.setenv("FIXTURE_CANNED_TEXT", VALID_JSON)
+    client = TestClient(
+        create_app(budget=BudgetGuard(0.0)), raise_server_exceptions=False, headers=AUTH
+    )
+    assert _post(client).status_code == 200
+
+
+class _GatedClient:
+    """Provider double whose first call blocks until released, counting every call."""
+
+    provider = "fake"
+    model = "fake-model-1"
+
+    def __init__(self, *, fail_first: bool = False) -> None:
+        import threading
+
+        self.calls = 0
+        self.entered = threading.Event()
+        self.release = threading.Event()
+        self._fail_first = fail_first
+        self._lock = threading.Lock()
+        self.later_calls_after_release: list[bool] = []
+
+    def complete(self, **kwargs) -> CompletionResult:
+        with self._lock:
+            self.calls += 1
+            first = self.calls == 1
+        if not first:
+            # A later call must come after the first was released: a duplicate that did not
+            # wait for the in-flight request would call while the first is still blocked.
+            self.later_calls_after_release.append(self.release.is_set())
+        if first:
+            self.entered.set()
+            assert self.release.wait(5), "test did not release the gated client"
+            if self._fail_first:
+                raise ProviderError(provider="fake", detail="first call down")
+        return CompletionResult(
+            text=VALID_JSON,
+            model=self.model,
+            tokens_in=1,
+            tokens_out=1,
+            cost_usd=0.001,
+            latency_ms=1.0,
+            stop_reason="completed",
+        )
+
+
+def _concurrent_same_key(monkeypatch, tmp_path, gated, bodies):
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    monkeypatch.setattr("api.main.get_client", lambda provider: gated)
+    store = SqliteIdempotencyStore(str(tmp_path / "idem.sqlite"))
+    app = create_app(idempotency_store=store)
+    headers = {**AUTH, "Idempotency-Key": "same-key"}
+    with (
+        TestClient(app, raise_server_exceptions=False) as client,
+        ThreadPoolExecutor(max_workers=len(bodies)) as pool,
+    ):
+        first = pool.submit(client.post, "/v1/extract", json=bodies[0], headers=headers)
+        assert gated.entered.wait(5)
+        rest = [
+            pool.submit(client.post, "/v1/extract", json=body, headers=headers)
+            for body in bodies[1:]
+        ]
+        # Give the duplicates time to reach the store while the first call is in flight;
+        # without the per-key lock each would miss get() and call the provider itself.
+        time.sleep(0.5)
+        gated.release.set()
+        return [first.result(timeout=10), *(f.result(timeout=10) for f in rest)]
+
+
+_BODY = {"doc_type": "invoice", "schema_version": "v1", "content": "doc", "provider": "openai"}
+
+
+def test_concurrent_same_key_requests_make_one_provider_call(monkeypatch, tmp_path):
+    # Issue #42: N in-flight duplicates of one keyed request spend exactly one provider call.
+    gated = _GatedClient()
+    responses = _concurrent_same_key(monkeypatch, tmp_path, gated, [_BODY] * 5)
+    assert [r.status_code for r in responses] == [200] * 5
+    assert gated.calls == 1
+    replayed = [r.json()["meta"]["replayed"] for r in responses]
+    assert replayed == [False, True, True, True, True]
+    assert len({json.dumps(r.json()["data"], sort_keys=True) for r in responses}) == 1
+
+
+def test_concurrent_same_key_different_payload_is_409(monkeypatch, tmp_path):
+    gated = _GatedClient()
+    other = {**_BODY, "content": "a different document"}
+    first, second = _concurrent_same_key(monkeypatch, tmp_path, gated, [_BODY, other])
+    assert first.status_code == 200
+    assert second.status_code == 409
+    assert second.json()["error"] == "idempotency_conflict"
+    assert gated.calls == 1
+
+
+def test_a_waiter_runs_its_own_extraction_when_the_first_fails(monkeypatch, tmp_path):
+    # Only a 200 is stored, so a failed first request leaves the key free for the waiter.
+    gated = _GatedClient(fail_first=True)
+    first, second = _concurrent_same_key(monkeypatch, tmp_path, gated, [_BODY, _BODY])
+    assert first.status_code == 502
+    assert second.status_code == 200
+    assert second.json()["meta"]["replayed"] is False
+    assert gated.calls == 2
+    assert gated.later_calls_after_release == [True]
