@@ -27,6 +27,7 @@ from llm.errors import (
     ProviderError,
     ProviderRefusal,
     ProviderTimeout,
+    ProviderTruncation,
     ProviderUnavailable,
 )
 
@@ -303,7 +304,11 @@ def test_failover_carries_the_primary_cost():
 
 @pytest.mark.parametrize(
     "error",
-    [ProviderRefusal(provider="p", reason="r"), ProviderError(provider="p", detail="4xx")],
+    [
+        ProviderRefusal(provider="p", reason="r"),
+        ProviderTruncation(provider="p", reason="max_tokens"),
+        ProviderError(provider="p", detail="4xx"),
+    ],
 )
 def test_non_outage_errors_propagate_without_failover(error):
     alternate = _Scripted("a", ["ok"])
@@ -339,3 +344,29 @@ def test_an_alternate_outage_after_failover_is_not_failed_over_again():
     with pytest.raises(ProviderTimeout):
         _complete(client)
     assert (primary.calls, alternate.calls) == (1, 2)
+
+
+def test_the_access_line_names_who_failed_after_a_failover(monkeypatch, live, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    calls = _Calls()
+    _install_openai(monkeypatch, calls, raises=_openai_status(503))
+    _install_anthropic(monkeypatch, calls, raises=_anthropic_status(500))
+    assert _post().status_code == 502
+    (access,) = [r for r in caplog.records if r.name == "extract.access"]
+    assert access.provider == "anthropic"
+    assert access.failed_over_from == "openai"
+
+
+def test_the_access_line_names_who_served_after_a_failover(monkeypatch, live, caplog):
+    import logging
+
+    caplog.set_level(logging.INFO)
+    calls = _Calls()
+    _install_openai(monkeypatch, calls, raises=_openai_status(502))
+    _install_anthropic(monkeypatch, calls)
+    assert _post().status_code == 200
+    (access,) = [r for r in caplog.records if r.name == "extract.access"]
+    assert access.provider == "anthropic"
+    assert access.failed_over_from == "openai"

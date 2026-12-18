@@ -151,7 +151,9 @@ spend on your provider account. When it does:
    set `OPENAI_API_KEY` (and/or `ANTHROPIC_API_KEY`), the model ids and the four per-million-token
    prices for the models you chose, from the provider's own pricing page; keep
    `EXTRACT_API_KEY_SHA256S` set. For failover, configure both providers and set
-   `LLM_FALLBACK_PROVIDER` to the one that is not `LLM_DEFAULT_PROVIDER` (`.env.example`). Keep `EXTRACT_BUDGET_USD` set: it caps spend per process
+   `LLM_FALLBACK_PROVIDER` to the one that is not `LLM_DEFAULT_PROVIDER` (`.env.example`).
+   A failed-over call can take up to twice `LLM_REQUEST_TIMEOUT_S` x (`LLM_MAX_RETRIES` + 1) before
+   it answers; the access line's `failed_over_from` names the provider that was down. Keep `EXTRACT_BUDGET_USD` set: it caps spend per process
    lifetime (it resets on every restart), and unset disables it.
 3. Saving environment changes redeploys the service, and Render does not document whether that
    redeploy keeps the digest the deploy hook set or re-pulls the service's `:main` tag. So
