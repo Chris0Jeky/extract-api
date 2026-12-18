@@ -288,10 +288,20 @@ _CAPPED = {"budget_configured": True}
         (200, {"revision": "a" * 40, "caller_auth_configured": None, **_CAPPED}, False),
         (200, {"revision": "b" * 40, "caller_auth_configured": True, **_CAPPED}, False),
         (500, {"revision": "a" * 40, "caller_auth_configured": True, **_CAPPED}, False),
-        # The local/dev opt-out passes readiness but must never pass a deploy.
+        # An uncapped instance must never pass a deploy, opted out or not.
         (
             200,
             {"revision": "a" * 40, "caller_auth_configured": True, "budget_configured": False},
+            False,
+        ),
+        (
+            200,
+            {
+                "revision": "a" * 40,
+                "caller_auth_configured": True,
+                "budget_configured": False,
+                "budget_uncapped_opt_out": True,
+            },
             False,
         ),
         (200, {"revision": "a" * 40, "caller_auth_configured": True}, False),

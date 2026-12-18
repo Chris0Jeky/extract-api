@@ -515,7 +515,6 @@ def test_fixture_mode_extracts_without_a_cap(monkeypatch):
 
     monkeypatch.setenv("LLM_PROVIDER_MODE", "fixture")
     monkeypatch.setenv("FIXTURE_CANNED_TEXT", VALID_JSON)
-    monkeypatch.delenv("EXTRACT_BUDGET_UNCAPPED", raising=False)
     client = TestClient(
         create_app(budget=BudgetGuard(0.0)), raise_server_exceptions=False, headers=AUTH
     )

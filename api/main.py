@@ -415,9 +415,11 @@ def create_app(
                 ErrorCode.internal_error, detail="the idempotency store is not ready"
             ) from exc
         fixture = _fixture_mode()
-        if not fixture and not (budget_guard.enabled or budget_guard.uncapped):
+        if not fixture and not budget_guard.enabled:
             # Not ready to take paid traffic: the platform health check keeps an uncapped live
-            # deploy out of service. The extract path refuses the same case on its own.
+            # deploy out of service. The named opt-out does not make it ready either: it lets a
+            # local or dev /v1/extract run uncapped, but a platform that gates on /readyz never
+            # takes such an instance live. The extract path refuses the no-opt-out case itself.
             logger.error("readiness probe failed: live mode without a spend cap")
             raise ExtractError(ErrorCode.internal_error, detail="the spend cap is not configured")
         return {

@@ -8,8 +8,9 @@ otherwise silently disable the money guard).
 Live mode needs a cap. Against a paid provider (any LLM_PROVIDER_MODE but `fixture`), an unset
 or 0 cap fails closed: `/readyz` is not ready and `/v1/extract` refuses with internal_error
 before any provider call. The one way to run live without a cap is the named opt-out
-EXTRACT_BUDGET_UNCAPPED=1, meant for local and dev use; setting it beside a cap is a
-contradiction and fails loud. Fixture mode never spends, so it needs neither.
+EXTRACT_BUDGET_UNCAPPED=1, meant for local and dev use: `/v1/extract` then runs, but `/readyz`
+stays not ready, so a platform health check never takes an uncapped instance live. Setting it
+beside a cap is a contradiction and fails loud. Fixture mode never spends, so it needs neither.
 
 Reserve-reconcile NOTE (a deliberate v1 simplification, flagged for review): this guard
 checks the COMMITTED total before a call and adds the actual cost after (the "reconcile"
