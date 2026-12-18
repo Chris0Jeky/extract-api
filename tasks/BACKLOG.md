@@ -14,7 +14,7 @@ This file is also the human-action backlog (`human_todo` in
   Dockerfile, compose, `.env.example`; FastAPI app with real `/healthz` and a
   stubbed extract endpoint; behavior modules raise `NotImplementedError`.
 - [x] **T0G Governance + harness.** CI (ruff + mypy strict + pytest +
-  fixtures-validate + gitleaks), dependabot + auto-merge, PR template, CODEOWNERS;
+  fixtures-validate + gitleaks), dependabot + triage (merges via estate_merge.py), PR template, CODEOWNERS;
   `.claude` hooks + skills with `make test-hooks`; AGENTS.md + CONTRIBUTING +
   agentic/ops/testing docs.
 - [x] **Schemas (real).** Strict `invoice.v1`, `job_posting.v1`, registry;
@@ -148,6 +148,16 @@ secret, a public effect or spend. Nothing is provisioned until then.
   key, models, prices, `EXTRACT_API_SMOKE_MODE=live`.
 - [ ] **H7 Domain** (RUNBOOK 7), after buying deliverasoft.com: custom domain
   `api.deliverasoft.com` in Render plus its CNAME.
+
+## Owner decisions open
+
+- [ ] **extract-api-paid-accuracy-run-20261218: May an agent run the paid two-provider accuracy measurement for extract-api, and at what scope?**
+  - (a) Run now on the 10 reviewed invoices, cap $2 (about $0.25 expected).
+  - (b) Wait for the full reviewed corpus (T15), then run once over both doc types, cap $5 (about $1.20-$2.40).
+  - (c) Both: small run now, full run after review (recommended; under $3 in total).
+  - (d) Not yet: no paid calls.
+  - Why an agent may not decide: paid provider spend needs your explicit go-ahead.
+  - Source: agent-hq `decisions/extract-api-paid-accuracy-run-20261218.json` (answer in the cockpit). Unblocks T17 and T20.
 
 ## Cut line
 

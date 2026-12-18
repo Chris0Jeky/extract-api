@@ -90,9 +90,11 @@ gh workflow run deploy.yml -R Chris0Jeky/extract-api -f revision=<that sha> -f t
 ```
 
 Approve the run when GitHub asks (the environment's required reviewer). The workflow refuses an image
-that `image.yml` did not build and attest on main for that exact commit, deploys it by digest,
-then waits up to ten minutes for `/readyz` to answer 200 with that revision and
-`"caller_auth_configured":true`. It also requires a keyless extraction to return 401
+that `image.yml` did not build and attest on main for that exact commit, and a revision from before
+the live spend-cap guard. It deploys the image by digest,
+then waits up to ten minutes for `/readyz` to answer 200 with that revision,
+`"caller_auth_configured":true` and `"budget_configured":true` (in every mode, so set
+`EXTRACT_BUDGET_USD` on the host first; `render.yaml` sets 2.00). It also requires a keyless extraction to return 401
 `unauthorized`, ten samples of `/readyz` to name the same `idempotency_store_id`, and, in fixture
 mode, one extraction to return exactly the labelled `invoice_0001` record. Its job summary records the
 previously deployed revision, which is the rollback target.
@@ -177,11 +179,13 @@ regretted run's job summary:
 gh workflow run deploy.yml -R Chris0Jeky/extract-api -f revision=<previous sha> -f target=render
 ```
 
-It is the same path as a deploy, so the same proofs run. Rolling back never touches the disk: the
+It is the same path as a deploy, so the same proofs run. A revision from before the live spend-cap guard is refused before
+the host switches ("Refuse a revision without the spend-cap guard"); roll back to a later one. Rolling back never touches the disk: the
 idempotency tables are created with `CREATE TABLE IF NOT EXISTS`, and an older revision ignores
 tables it does not know. In an emergency with GitHub unavailable, Render's dashboard can roll back
 to a previous deploy; that reuses the deploy's image, which is safe because the workflow always
-deploys by digest.
+deploys by digest. The dashboard skips the spend-cap guard, so pick only a deploy whose image was built from a
+revision that has it (the guard landed in #221).
 
 ## 6. Rotate secrets
 
