@@ -445,7 +445,7 @@ _MERGES_OR_APPROVES = "|".join(
         r"merge_method",
         r"/merge\b",
         r"pulls\.(?:merge|createReview)",
-        r"pulls/\S*/(?:reviews|merge)\b",
+        r"pulls/.*?/(?:reviews|merge)\b",
         r"enablePullRequestAutoMerge|mergePullRequest|addPullRequestReview",
         r"--approve",
         r"^\s*(?:- )?uses:\s*\S*(?:merge|approve)",
@@ -464,6 +464,7 @@ _MERGES_OR_APPROVES = "|".join(
         "      - uses: hmarr/auto-approve-action@v4",
         "mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }",
         "github.request('POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {})",
+        'curl -X POST "$API/pulls/${{ github.event.pull_request.number }}/reviews"',
     ],
 )
 def test_merge_guard_catches_each_route(line: str) -> None:

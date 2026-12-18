@@ -184,7 +184,8 @@ the host switches ("Refuse a revision without the spend-cap guard"); roll back t
 idempotency tables are created with `CREATE TABLE IF NOT EXISTS`, and an older revision ignores
 tables it does not know. In an emergency with GitHub unavailable, Render's dashboard can roll back
 to a previous deploy; that reuses the deploy's image, which is safe because the workflow always
-deploys by digest. The dashboard skips the spend-cap guard, so pick only a deploy from after it.
+deploys by digest. The dashboard skips the spend-cap guard, so pick only a deploy whose image was built from a
+revision that has it (the guard landed in #221).
 
 ## 6. Rotate secrets
 
