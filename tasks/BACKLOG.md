@@ -104,7 +104,8 @@ This file is also the human-action backlog (`human_todo` in
   Paid route: `scripts/credits_accuracy_run.py` reserves the run's worst-case bound
   through the estate API-credits ledger (caller `extract_accuracy`), runs one provider
   in-process with that bound as the spend cap, and reconciles; it is a dry run unless
-  `--live`. Running it waits on the owner decision below and the caller's registration.
+  `--live`. Invoice measured 2026-12-18 on both providers (`evals/reports/2026-12-18-invoice-credits.md`,
+  $0.066 total); job postings still wait on REVIEWED fixtures (T15).
 - [x] **T18 Budget guard.** (PR #50) per-run USD cap; exceeding it raises `budget_exceeded`
   (402, control-plane); check-before-spend + reconcile-after (incl. failed-call cost);
   test forces the cap. Negative-cap now fails loud (#66). Reserve-reconcile is a documented
@@ -155,13 +156,9 @@ secret, a public effect or spend. Nothing is provisioned until then.
 
 ## Owner decisions open
 
-- [ ] **extract-api-paid-accuracy-run-20261218: May an agent run the paid two-provider accuracy measurement for extract-api, and at what scope?**
-  - (a) Run now on the 10 reviewed invoices, cap $2 (about $0.25 expected).
-  - (b) Wait for the full reviewed corpus (T15), then run once over both doc types, cap $5 (about $1.20-$2.40).
-  - (c) Both: small run now, full run after review (recommended; under $3 in total).
-  - (d) Not yet: no paid calls.
-  - Why an agent may not decide: paid provider spend needs your explicit go-ahead.
-  - Source: agent-hq `decisions/extract-api-paid-accuracy-run-20261218.json` (answer in the cockpit). Unblocks T17 and T20.
+- [x] **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
+  to a question capping the run at $20 on the credits). Invoice run done through the credits wrapper;
+  a further paid run above that cap needs a new answer.
 
 ## Cut line
 
