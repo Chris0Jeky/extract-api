@@ -445,6 +445,7 @@ _MERGES_OR_APPROVES = "|".join(
         r"merge_method",
         r"/merge\b",
         r"pulls\.(?:merge|createReview)",
+        r"pulls/\S*/(?:reviews|merge)\b",
         r"enablePullRequestAutoMerge|mergePullRequest|addPullRequestReview",
         r"--approve",
         r"^\s*(?:- )?uses:\s*\S*(?:merge|approve)",
@@ -462,6 +463,7 @@ _MERGES_OR_APPROVES = "|".join(
         "      - uses: pascalgn/automerge-action@v0",
         "      - uses: hmarr/auto-approve-action@v4",
         "mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }",
+        "github.request('POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {})",
     ],
 )
 def test_merge_guard_catches_each_route(line: str) -> None:
@@ -517,6 +519,9 @@ def test_deploy_refuses_a_revision_without_the_spend_cap_guard_before_deploying(
     for name in ("Deploy the digest to Render", "Update Railway source and deploy the digest"):
         assert index < job["steps"].index(_step(job, name))
     assert "grep -q 'budget.require_for_live()' api/main.py" in guard["run"]
+    # The guard must stop the job and must read the revision being deployed, not main.
+    assert "continue-on-error" not in guard and "if" not in guard
+    assert checkout["with"]["ref"] == "${{ inputs.revision }}"
     assert "exit 1" in guard["run"]
     # The guard's marker must exist in this revision, or every deploy of it would be refused.
     assert "budget.require_for_live()" in (_ROOT / "api" / "main.py").read_text(encoding="utf-8")
