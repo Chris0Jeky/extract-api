@@ -12,7 +12,8 @@ present, a key + payload-hash match replays the stored response with no model ca
 (`replayed:true`), and a key reused with a different payload returns
 `idempotency_conflict` (409) (T12). `/healthz` stays a trivial liveness probe; `/readyz` is
 the platform health check (ADR 0005): it proves the idempotency store can write and reports
-the image revision and provider mode, so a deploy with a broken disk never goes live.
+the image revision and provider mode, so a deploy with a broken disk never goes live. In live
+mode it also refuses readiness when no spend cap is set and the named opt-out is absent.
 """
 
 from __future__ import annotations
@@ -69,6 +70,11 @@ def _field_confidence(data: dict[str, Any]) -> dict[str, float]:
     return {key: (0.0 if value is None else 1.0) for key, value in data.items()}
 
 
+def _fixture_mode() -> bool:
+    """The same env read get_client makes: fixture mode is the only mode that cannot spend."""
+    return os.environ.get("LLM_PROVIDER_MODE") == "fixture"
+
+
 def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractResponse:
     """Drive one extraction and map provider/validation failures to the taxonomy.
 
@@ -90,7 +96,10 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             ErrorCode.validation_failed,
             detail="content is empty or whitespace-only; nothing to extract",
         )
-    # Enforce the per-run USD budget before spending on the provider call (no-op if disabled).
+    # A paid provider never runs uncapped by accident: live mode needs a cap or the named
+    # opt-out (api/budget.py). Then enforce the cap before spending on the provider call.
+    if not _fixture_mode():
+        budget.require_for_live()
     budget.check()
     client = get_client(request.provider)
     note_client(client)
@@ -405,14 +414,20 @@ def create_app(
             raise ExtractError(
                 ErrorCode.internal_error, detail="the idempotency store is not ready"
             ) from exc
+        fixture = _fixture_mode()
+        if not fixture and not (budget_guard.enabled or budget_guard.uncapped):
+            # Not ready to take paid traffic: the platform health check keeps an uncapped live
+            # deploy out of service. The extract path refuses the same case on its own.
+            logger.error("readiness probe failed: live mode without a spend cap")
+            raise ExtractError(ErrorCode.internal_error, detail="the spend cap is not configured")
         return {
             "status": "ready",
             "revision": os.environ.get("EXTRACT_API_REVISION") or "unknown",
             "idempotency_store_id": store_id,
-            "provider_mode": (
-                "fixture" if os.environ.get("LLM_PROVIDER_MODE") == "fixture" else "live"
-            ),
+            "provider_mode": "fixture" if fixture else "live",
             "caller_auth_configured": bool(caller_key_hashes),
+            "budget_configured": budget_guard.enabled,
+            "budget_uncapped_opt_out": budget_guard.uncapped,
         }
 
     # A plain `def` (not async): the provider call is blocking I/O, so Starlette runs

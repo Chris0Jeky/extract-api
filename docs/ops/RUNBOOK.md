@@ -114,7 +114,7 @@ validation failures are not stored, so their keys remain retryable.
 curl -s https://<service>.onrender.com/readyz
 ```
 
-Ready looks like `{"status":"ready","revision":"<sha>","idempotency_store_id":"<id>","provider_mode":"fixture","caller_auth_configured":true}`.
+Ready looks like `{"status":"ready","revision":"<sha>","idempotency_store_id":"<id>","provider_mode":"fixture","caller_auth_configured":true,"budget_configured":true,"budget_uncapped_opt_out":false}`.
 `caller_auth_configured` reports whether the service loaded at least one caller-key hash at
 startup; it exposes no key or hash material. An empty configuration reports `false` while
 the store probe can still return 200, so deployment verification requires `true` explicitly.
@@ -151,12 +151,15 @@ spend on your provider account. When it does:
    set `OPENAI_API_KEY` (and/or `ANTHROPIC_API_KEY`), the model ids and the four per-million-token
    prices for the models you chose, from the provider's own pricing page; keep
    `EXTRACT_API_KEY_SHA256S` set. Keep `EXTRACT_BUDGET_USD` set: it caps spend per process
-   lifetime (it resets on every restart), and unset disables it.
+   lifetime (it resets on every restart). In live mode an unset or 0 cap fails closed: `/readyz`
+   answers 500 and `/v1/extract` refuses before any provider call. Never set
+   `EXTRACT_BUDGET_UNCAPPED` on a deploy; it is the local/dev opt-out.
 3. Saving environment changes redeploys the service, and Render does not document whether that
    redeploy keeps the digest the deploy hook set or re-pulls the service's `:main` tag. So
    re-run the deploy workflow (section 2) with the revision you mean to run: it pins the digest
    and verifies it.
-4. Check `/readyz` reports `"provider_mode":"live"` and `"caller_auth_configured":true`,
+4. Check `/readyz` reports `"provider_mode":"live"`, `"caller_auth_configured":true` and
+   `"budget_configured":true`,
    then make one real extraction yourself and
    read its `extract.access` log line for `result`, `cost_usd` and `duration_ms`.
 
@@ -230,6 +233,8 @@ from the repository, so for the promoted image set the same values in the dashbo
    `/readyz`, restart on failure, no sleeping.
 4. Variables: the same names and values as `render.yaml`'s `envVars`, including fixture mode,
    `EXTRACT_MAX_CONCURRENCY=4` for a 512 MB limit (16 at 1 GB) and `EXTRACT_BUDGET_USD`.
+   `railway.json` cannot carry variables, so the cap lives only here; live mode without it is
+   not ready.
 5. GitHub `production` environment: secret `RAILWAY_PROJECT_TOKEN` (a project token: the narrowest
    Railway credential), variables `RAILWAY_SERVICE_ID` and `RAILWAY_ENVIRONMENT_ID`, plus the same
    `EXTRACT_API_BASE_URL` and `EXTRACT_API_SMOKE_MODE`. Then deploy with `-f target=railway`.

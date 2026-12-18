@@ -49,6 +49,7 @@ def test_budget_from_env_unset_is_disabled(monkeypatch):
 
 
 def test_budget_from_env_reads_the_cap(monkeypatch):
+    monkeypatch.delenv("EXTRACT_BUDGET_UNCAPPED", raising=False)
     monkeypatch.setenv("EXTRACT_BUDGET_USD", "2.50")
     guard = budget_from_env()
     assert guard.enabled
@@ -82,6 +83,35 @@ def test_budget_from_env_rejects_negative(monkeypatch, bad):
 
 
 def test_budget_from_env_zero_is_disabled(monkeypatch):
-    # 0 stays the explicit disable sentinel (distinct from a mistyped negative, which errors).
+    # 0 means no cap (distinct from a mistyped negative, which errors).
     monkeypatch.setenv("EXTRACT_BUDGET_USD", "0")
     assert not budget_from_env().enabled
+
+
+def test_require_for_live_fails_closed_without_cap_or_opt_out():
+    with pytest.raises(ExtractError) as exc:
+        BudgetGuard(0.0).require_for_live()
+    assert exc.value.code.value == "internal_error"
+    BudgetGuard(1.0).require_for_live()
+    BudgetGuard(0.0, uncapped=True).require_for_live()
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("", False), ("0", False), ("1", True)])
+def test_budget_from_env_reads_the_named_opt_out(monkeypatch, raw, expected):
+    monkeypatch.delenv("EXTRACT_BUDGET_USD", raising=False)
+    monkeypatch.setenv("EXTRACT_BUDGET_UNCAPPED", raw)
+    assert budget_from_env().uncapped is expected
+
+
+@pytest.mark.parametrize("bad", ["true", "yes", " 1", "2"])
+def test_budget_from_env_rejects_a_malformed_opt_out(monkeypatch, bad):
+    monkeypatch.setenv("EXTRACT_BUDGET_UNCAPPED", bad)
+    with pytest.raises(ValueError, match="EXTRACT_BUDGET_UNCAPPED"):
+        budget_from_env()
+
+
+def test_budget_from_env_rejects_a_cap_beside_the_opt_out(monkeypatch):
+    monkeypatch.setenv("EXTRACT_BUDGET_USD", "2.00")
+    monkeypatch.setenv("EXTRACT_BUDGET_UNCAPPED", "1")
+    with pytest.raises(ValueError, match="contradicts"):
+        budget_from_env()

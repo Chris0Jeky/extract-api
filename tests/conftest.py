@@ -26,8 +26,11 @@ def _anthropic_prices(monkeypatch):
 @pytest.fixture(autouse=True)
 def _no_budget(monkeypatch):
     # Default the per-run budget OFF so a dev's ambient EXTRACT_BUDGET_USD cannot cap
-    # unrelated tests. The budget tests inject their own BudgetGuard explicitly.
+    # unrelated tests. The budget tests inject their own BudgetGuard explicitly. Live mode
+    # fails closed without a cap, so the test default is the named local/dev opt-out; the
+    # tests of that gate delete it.
     monkeypatch.delenv("EXTRACT_BUDGET_USD", raising=False)
+    monkeypatch.setenv("EXTRACT_BUDGET_UNCAPPED", "1")
 
 
 @pytest.fixture(autouse=True)

@@ -141,7 +141,9 @@ provisioning and gateway trace evidence also remain open. Tasks live in
 Deployment verification requires `/readyz` to report startup-captured
 `caller_auth_configured: true`, followed by a keyless extraction probe returning
 401. The probe uses an invalid `{}` body to prevent provider work on an auth
-regression. See `docs/ops/RUNBOOK.md` for the operational steps.
+regression. In live mode `/readyz` is not ready (500) and `/v1/extract` refuses until
+`EXTRACT_BUDGET_USD` sets a spend cap; `budget_configured` reports it. The only uncapped live
+run is the named local/dev opt-out `EXTRACT_BUDGET_UNCAPPED=1`. See `docs/ops/RUNBOOK.md` for the operational steps.
 
 ## Development
 

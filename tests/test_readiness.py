@@ -30,6 +30,8 @@ def test_ready_with_a_writable_store(store, monkeypatch):
         "idempotency_store_id": store.store_id,
         "provider_mode": "fixture",
         "caller_auth_configured": True,
+        "budget_configured": False,
+        "budget_uncapped_opt_out": True,
     }
 
 
@@ -100,3 +102,42 @@ def test_unopenable_store_path_is_not_ready(tmp_path, monkeypatch):
     resp = client.get("/readyz")
     assert resp.status_code == 500
     assert resp.json()["error"] == "internal_error"
+
+
+def test_live_mode_without_a_cap_is_not_ready(store, monkeypatch):
+    # The paid-spend hole: a live deploy with EXTRACT_BUDGET_USD unset must not take traffic.
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "live")
+    monkeypatch.delenv("EXTRACT_BUDGET_UNCAPPED", raising=False)
+    monkeypatch.delenv("EXTRACT_BUDGET_USD", raising=False)
+    client = TestClient(create_app(idempotency_store=store), raise_server_exceptions=False)
+    assert client.get("/healthz").status_code == 200
+    resp = client.get("/readyz")
+    assert resp.status_code == 500
+    assert resp.json()["error"] == "internal_error"
+    assert "spend cap" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize(
+    ("cap", "uncapped", "configured"),
+    [("2.00", None, True), (None, "1", False), ("0", "1", False)],
+)
+def test_live_mode_with_a_cap_or_the_opt_out_is_ready(
+    store, monkeypatch, cap, uncapped, configured
+):
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "live")
+    for name, value in (("EXTRACT_BUDGET_USD", cap), ("EXTRACT_BUDGET_UNCAPPED", uncapped)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    body = TestClient(create_app(idempotency_store=store)).get("/readyz").json()
+    assert body["budget_configured"] is configured
+    assert body["budget_uncapped_opt_out"] is (uncapped == "1")
+
+
+def test_fixture_mode_needs_no_cap(store, monkeypatch):
+    monkeypatch.setenv("LLM_PROVIDER_MODE", "fixture")
+    monkeypatch.delenv("EXTRACT_BUDGET_UNCAPPED", raising=False)
+    resp = TestClient(create_app(idempotency_store=store)).get("/readyz")
+    assert resp.status_code == 200
+    assert resp.json()["budget_configured"] is False
