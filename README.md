@@ -17,6 +17,11 @@ cost and p50/p95 latency). It is produced by a deterministic harness with no LLM
 judges. Until those numbers exist this README leads with this block, never a
 capability claim.
 
+First measurement (2026-12-18, the 10 reviewed invoices only, one attempt each):
+on a small sample, OpenAI `gpt-6.3-astra` 100.0% field exact-match, Anthropic `claude-sonnet-5-5`
+97.3%, averaging $0.0021 and $0.0044 per document. Job postings are not measured yet. Detail:
+[evals/reports/2026-12-18-invoice-credits.md](evals/reports/2026-12-18-invoice-credits.md).
+
 ## API contract
 
 ```
@@ -136,8 +141,9 @@ Report-file targets are checked before live requests; completed reports replace
 the target atomically, and stdout remains available as a separate sink. See the
 [offline verification notes](docs/testing/MANUAL_VERIFICATION.md).
 
-The published accuracy table still needs human-reviewed fixtures and paid runs
-against both providers, so the "Numbers pending" block above stays. Hosting
+Invoices are measured on both providers (see the block above); job postings still
+need human-reviewed fixtures (T15) before a paid run, so the "Numbers pending"
+block stays until the full table (T17, T20) exists. Hosting
 provisioning and gateway trace evidence also remain open. Tasks live in
 `tasks/BACKLOG.md`; the current handoff is `docs/STATUS.md`.
 
