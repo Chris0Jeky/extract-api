@@ -20,7 +20,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, ValidationError
 
@@ -308,7 +308,12 @@ def run_accuracy(
 
 
 def live_predictor(
-    base_url: str, provider: str, *, timeout: float = 120.0, api_key: str | None = None
+    base_url: str,
+    provider: str,
+    *,
+    timeout: float = 120.0,
+    api_key: str | None = None,
+    post: Callable[..., Any] | None = None,
 ) -> Predictor:
     """A predictor that POSTs each fixture to a serving /v1/extract and reads the result.
 
@@ -321,7 +326,9 @@ def live_predictor(
     ExtractResponse (a gateway login/HTML page, an older server shape) is likewise a
     PredictionFailed, not an uncaught crash that aborts the whole run (issue #57). `timeout`
     is the per-request HTTP timeout in seconds, configurable so a legitimately slow extraction
-    is not spuriously failed. `api_key`, when given, is sent as the bearer key the service
+    is not spuriously failed. `post` replaces `httpx.post` (an in-process TestClient's `post`
+    for the credits run, scripts/credits_accuracy_run.py). `api_key`, when given, is sent as
+    the bearer key the service
     requires; a keyless or wrong-key run comes back `unauthorized` and is skipped, not scored.
     A ConnectError or ConnectTimeout becomes RequestNotSent and is skipped with zero cost,
     since the request could not reach the endpoint. Read/write failures remain scored with
@@ -336,7 +343,8 @@ def live_predictor(
     def predict(fx: dict[str, object]) -> Prediction:
         fixture_id = fx.get("fixture_id", "?")
         try:
-            resp = httpx.post(
+            # Resolved per call so a patched httpx.post (tests) is honoured.
+            resp = (httpx.post if post is None else post)(
                 f"{base_url.rstrip('/')}/v1/extract",
                 json={
                     "doc_type": fx["doc_type"],
