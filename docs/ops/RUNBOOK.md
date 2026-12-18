@@ -132,8 +132,7 @@ at startup. Fix the secret; nothing else is wrong.
 A 500 `internal_error` from `/readyz` means the store cannot write or, in live mode, no spend cap is
 set. The log line `readiness probe failed` names the cause: no disk at `/data` ("not on a persistent
 mount"), a disk the app cannot write, or "live mode without a spend cap" (set `EXTRACT_BUDGET_USD`).
-The local/dev opt-out `EXTRACT_BUDGET_UNCAPPED=1` never makes live mode ready, and the deploy
-also requires `"budget_configured":true`. The
+The local/dev opt-out `EXTRACT_BUDGET_UNCAPPED=1` never makes live mode ready. The
 `idempotency_store_id` should stay the same across deploys; a new one means the disk was replaced
 and the 24-hour replay window restarted.
 

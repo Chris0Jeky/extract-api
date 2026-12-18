@@ -45,7 +45,9 @@ def test_check_does_not_leak_budget_figures():
 
 def test_budget_from_env_unset_is_disabled(monkeypatch):
     monkeypatch.delenv("EXTRACT_BUDGET_USD", raising=False)
-    assert not budget_from_env().enabled
+    guard = budget_from_env()
+    assert not guard.enabled
+    assert not guard.uncapped  # no cap is not an opt-out
 
 
 def test_budget_from_env_reads_the_cap(monkeypatch):
@@ -85,7 +87,9 @@ def test_budget_from_env_rejects_negative(monkeypatch, bad):
 def test_budget_from_env_zero_is_disabled(monkeypatch):
     # 0 means no cap (distinct from a mistyped negative, which errors).
     monkeypatch.setenv("EXTRACT_BUDGET_USD", "0")
-    assert not budget_from_env().enabled
+    guard = budget_from_env()
+    assert not guard.enabled
+    assert not guard.uncapped  # 0 is no cap, never an implicit opt-out
 
 
 def test_require_for_live_fails_closed_without_cap_or_opt_out():
@@ -105,6 +109,8 @@ def test_budget_from_env_reads_the_named_opt_out(monkeypatch, raw, expected):
 
 @pytest.mark.parametrize("bad", ["true", "yes", " 1", "2"])
 def test_budget_from_env_rejects_a_malformed_opt_out(monkeypatch, bad):
+    # No cap, so the contradiction check cannot be what raises.
+    monkeypatch.delenv("EXTRACT_BUDGET_USD", raising=False)
     monkeypatch.setenv("EXTRACT_BUDGET_UNCAPPED", bad)
     with pytest.raises(ValueError, match="EXTRACT_BUDGET_UNCAPPED"):
         budget_from_env()
