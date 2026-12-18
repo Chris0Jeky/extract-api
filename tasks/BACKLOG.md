@@ -101,6 +101,10 @@ This file is also the human-action backlog (`human_todo` in
   p50/p95 latency, per doc type per provider; re-runnable via `uv run make accuracy-run`.
   (Blocks on reviewed fixtures and paid `--live` runs; #46 metrics and #57 cost
   hardening are implemented.)
+  Paid route: `scripts/credits_accuracy_run.py` reserves the run's worst-case bound
+  through the estate API-credits ledger (caller `extract_accuracy`), runs one provider
+  in-process with that bound as the spend cap, and reconciles; it is a dry run unless
+  `--live`. Running it waits on the owner decision below and the caller's registration.
 - [x] **T18 Budget guard.** (PR #50) per-run USD cap; exceeding it raises `budget_exceeded`
   (402, control-plane); check-before-spend + reconcile-after (incl. failed-call cost);
   test forces the cap. Negative-cap now fails loud (#66). Reserve-reconcile is a documented

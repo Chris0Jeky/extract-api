@@ -141,6 +141,13 @@ def _token_count(usage: object, field: str, *, provider: str) -> int:
     """Keep the missing-usage fallback, but never coerce malformed billing metadata."""
     value = getattr(usage, field, None)
     if value is None:
+        # Priced at $0, so the billed cost is unknown (issue #225); the credits run counts these.
+        logger.warning(
+            "provider %s response has no usage %s; cost under-reported",
+            provider,
+            field,
+            extra={"usage_missing": True},
+        )
         return 0
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         # Do not echo an arbitrary upstream value into diagnostics.
