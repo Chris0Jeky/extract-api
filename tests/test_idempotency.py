@@ -109,3 +109,39 @@ def test_persists_across_store_instances(tmp_path):
     got = SqliteIdempotencyStore(path).get("k")
     assert got is not None
     assert got.response_json == '{"persisted":true}'
+
+
+def test_opening_the_store_reclaims_expired_rows(tmp_path):
+    store = _store(tmp_path, ttl_hours=1)
+    store.put("old", _stored(created_at=time.time() - 7200))
+    reopened = _store(tmp_path, ttl_hours=1)
+    with closing(sqlite3.connect(tmp_path / "idem.sqlite")) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM idempotency").fetchone() == (0,)
+    assert reopened.get("old") is None
+
+
+def test_put_sweeps_once_the_interval_has_passed(tmp_path):
+    # The serving path reclaims rows nobody asks for again: no caller ever calls sweep().
+    store = SqliteIdempotencyStore(
+        str(tmp_path / "idem.sqlite"), ttl_hours=1, sweep_interval_s=3600
+    )
+    store.put("old", _stored(created_at=time.time() - 7200))
+
+    def rows():
+        with closing(sqlite3.connect(tmp_path / "idem.sqlite")) as conn:
+            return conn.execute("SELECT key FROM idempotency ORDER BY key").fetchall()
+
+    store.put("fresh-1", _stored())
+    assert rows() == [("fresh-1",), ("old",)]  # interval not yet due: no sweep
+    store._last_sweep -= 3601
+    store.put("fresh-2", _stored())
+    assert rows() == [("fresh-1",), ("fresh-2",)]
+
+
+def test_key_locks_drop_idle_entries():
+    from api.idempotency import KeyLocks
+
+    locks = KeyLocks()
+    with locks.hold("a"):
+        assert len(locks) == 1
+    assert len(locks) == 0

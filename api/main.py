@@ -34,6 +34,7 @@ from api.errors import ErrorCode, ExtractError, error_response, install_error_ha
 from api.idempotency import (
     EphemeralStoreError,
     IdempotencyStore,
+    KeyLocks,
     SqliteIdempotencyStore,
     StoredResponse,
     payload_hash,
@@ -184,7 +185,11 @@ def _validate_idempotency_key(idempotency_key: str) -> str:
 
 
 def _run_extract_idempotent(
-    store: IdempotencyStore, key: str, request: ExtractRequest, budget: BudgetGuard
+    store: IdempotencyStore,
+    key: str,
+    request: ExtractRequest,
+    budget: BudgetGuard,
+    key_locks: KeyLocks,
 ) -> ExtractResponse:
     """Idempotent extraction: check the store before any model call.
 
@@ -194,11 +199,23 @@ def _run_extract_idempotent(
     reused with a different payload we fail loud with `idempotency_conflict` (409). Only a
     successful 200 is stored, so a transient failure stays retryable under the same key.
 
-    This guarantee is for SEQUENTIAL requests. Concurrent same-key requests can both miss
-    `get` and both run before either `put`s (the model call sits in the get/put window);
-    atomic reservation for that case is tracked in issue #42.
+    Concurrent same-key requests are serialized by `key_locks` (issue #42): the first runs
+    while the others wait, then each reads the stored row and replays it or gets 409, so a
+    duplicate never makes a second provider call. If the first fails nothing is stored, and
+    the next waiter runs its own extraction. The lock is per process; the service runs one.
     """
     request_hash = payload_hash(request.model_dump_json().encode())
+    with key_locks.hold(key):
+        return _replay_or_run(store, key, request, request_hash, budget)
+
+
+def _replay_or_run(
+    store: IdempotencyStore,
+    key: str,
+    request: ExtractRequest,
+    request_hash: str,
+    budget: BudgetGuard,
+) -> ExtractResponse:
     existing = store.get(key)
     if existing is not None:
         if existing.payload_sha256 != request_hash:
@@ -343,6 +360,7 @@ def create_app(
     # serving requests that never use idempotency) performs no filesystem I/O. An injected
     # store / budget (tests, smoke) is used as-is; otherwise both come from env.
     cached_store: IdempotencyStore | None = idempotency_store
+    key_locks = KeyLocks()
     budget_guard = budget if budget is not None else budget_from_env()
 
     def _store() -> IdempotencyStore:
@@ -435,7 +453,7 @@ def create_app(
             # Name the store that answered, so a client retrying a key can see when the retry
             # reached a different store (a second replica or a replaced disk) and was not replayed.
             response.headers["X-Idempotency-Store"] = store.store_id
-            result = _run_extract_idempotent(store, key, request, budget_guard)
+            result = _run_extract_idempotent(store, key, request, budget_guard, key_locks)
         note_meta(result.meta)
         return result
 
