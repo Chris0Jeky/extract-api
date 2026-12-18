@@ -17,14 +17,24 @@ an offline deterministic path for `make smoke` and tests.
 
 from __future__ import annotations
 
+import dataclasses
+import logging
 import math
 import os
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol, cast
 
-from llm.errors import ProviderError, ProviderRefusal, ProviderTimeout, ProviderTruncation
+from llm.errors import (
+    ProviderError,
+    ProviderRefusal,
+    ProviderTimeout,
+    ProviderTruncation,
+    ProviderUnavailable,
+)
 from llm.schema_utils import sanitize_for_provider
+
+logger = logging.getLogger("extract.llm")
 
 if TYPE_CHECKING:
     from anthropic.types import MessageParam, OutputConfigParam
@@ -43,7 +53,13 @@ class CompletionResult:
 
 
 class LLMClient(Protocol):
-    provider: str
+    # Read-only in the protocol, so a client may name its provider and model by property
+    # (the FailoverClient names whichever provider is serving).
+    @property
+    def provider(self) -> str: ...
+
+    @property
+    def model(self) -> str: ...
 
     def complete(
         self,
@@ -249,6 +265,12 @@ class OpenAIClient:
                 )
         except openai.APITimeoutError as exc:
             raise ProviderTimeout(provider=self.provider, detail=str(exc)) from exc
+        except openai.APIConnectionError as exc:
+            raise ProviderUnavailable(provider=self.provider, detail=str(exc)) from exc
+        except openai.APIStatusError as exc:
+            if exc.status_code >= 500:
+                raise ProviderUnavailable(provider=self.provider, detail=str(exc)) from exc
+            raise ProviderError(provider=self.provider, detail=str(exc)) from exc
         except openai.APIError as exc:
             raise ProviderError(provider=self.provider, detail=str(exc)) from exc
         except openai.OpenAIError as exc:
@@ -376,6 +398,12 @@ class AnthropicClient:
                 )
         except anthropic.APITimeoutError as exc:
             raise ProviderTimeout(provider=self.provider, detail=str(exc)) from exc
+        except anthropic.APIConnectionError as exc:
+            raise ProviderUnavailable(provider=self.provider, detail=str(exc)) from exc
+        except anthropic.APIStatusError as exc:
+            if exc.status_code >= 500:
+                raise ProviderUnavailable(provider=self.provider, detail=str(exc)) from exc
+            raise ProviderError(provider=self.provider, detail=str(exc)) from exc
         except anthropic.APIError as exc:
             raise ProviderError(provider=self.provider, detail=str(exc)) from exc
         except anthropic.AnthropicError as exc:
@@ -481,8 +509,100 @@ class FixtureClient:
         )
 
 
+class FailoverClient:
+    """Serve from an alternate provider when the primary is down.
+
+    Fails over only on an outage: a timeout, a 5xx, or no connection (ProviderTimeout,
+    ProviderUnavailable). A refusal, a truncation or a 4xx is the request's own outcome and
+    propagates unchanged. Once failed over, the rest of the request (the validation retry
+    included) stays on the alternate, and `provider`/`model` name it, so meta.provider says
+    who actually served. The primary's billed cost, if any, and its elapsed time are carried
+    into the result (or into the alternate's error) so neither the budget nor the latency
+    under-counts. One failover per request; the alternate's own outage propagates.
+    """
+
+    def __init__(self, primary: LLMClient, alternate: LLMClient) -> None:
+        self._active = primary
+        self._alternate = alternate
+        self.failed_over_from: str | None = None
+
+    @property
+    def provider(self) -> str:
+        return self._active.provider
+
+    @property
+    def model(self) -> str:
+        return self._active.model
+
+    def complete(
+        self,
+        *,
+        system: str,
+        prompt: str,
+        json_schema: dict[str, object],
+        max_tokens: int = 4096,
+    ) -> CompletionResult:
+        started = time.perf_counter()
+        try:
+            return self._active.complete(
+                system=system, prompt=prompt, json_schema=json_schema, max_tokens=max_tokens
+            )
+        except (ProviderTimeout, ProviderUnavailable) as exc:
+            if self.failed_over_from is not None:
+                raise
+            primary_cost = exc.cost_usd
+            self.failed_over_from = self._active.provider
+            # Provider names and the error class only: upstream detail can echo content.
+            logger.warning(
+                "provider %s unavailable (%s); failing over to %s",
+                self.failed_over_from,
+                type(exc).__name__,
+                self._alternate.provider,
+            )
+            self._active = self._alternate
+        try:
+            result = self._active.complete(
+                system=system, prompt=prompt, json_schema=json_schema, max_tokens=max_tokens
+            )
+        except ProviderError as exc:
+            exc.cost_usd += primary_cost
+            raise
+        return dataclasses.replace(
+            result,
+            cost_usd=result.cost_usd + primary_cost,
+            latency_ms=(time.perf_counter() - started) * 1000.0,
+        )
+
+
+_PROVIDERS = ("openai", "anthropic")
+
+
+def _provider_client(name: str) -> LLMClient:
+    if name == "openai":
+        return OpenAIClient()
+    return AnthropicClient()
+
+
+def _fallback_provider(primary: str) -> str | None:
+    """LLM_FALLBACK_PROVIDER: the provider that serves a `default` request in an outage."""
+    raw = os.environ.get("LLM_FALLBACK_PROVIDER") or None
+    if raw is None:
+        return None
+    if raw not in _PROVIDERS:
+        raise ValueError(f"unknown provider: {raw!r} (from LLM_FALLBACK_PROVIDER)")
+    if raw == primary:
+        raise ValueError(
+            f"LLM_FALLBACK_PROVIDER={raw!r} is the default provider itself; name the other one"
+        )
+    return raw
+
+
 def get_client(provider: str) -> LLMClient:
-    """Resolve a provider client from env + the request's provider field."""
+    """Resolve a provider client from env + the request's provider field.
+
+    A `default` request fails over to LLM_FALLBACK_PROVIDER on an outage, when that is set.
+    An explicitly named provider is the caller's choice and is never swapped for another.
+    """
     if os.environ.get("LLM_PROVIDER_MODE") == "fixture":
         raw = os.environ.get("FIXTURE_LATENCY_MS", "0")
         if not raw.isascii() or not raw.isdecimal():
@@ -494,10 +614,14 @@ def get_client(provider: str) -> LLMClient:
         # remains the default by the locked decision, overridable per deployment via env.
         # `or` (not a get default) so an empty LLM_DEFAULT_PROVIDER= also falls back.
         resolved = os.environ.get("LLM_DEFAULT_PROVIDER") or "openai"
-    if resolved == "openai":
-        return OpenAIClient()
-    if resolved == "anthropic":
-        return AnthropicClient()
+    if resolved in _PROVIDERS:
+        primary = _provider_client(resolved)
+        fallback = _fallback_provider(resolved) if provider == "default" else None
+        if fallback is None:
+            return primary
+        # Built eagerly, so a misconfigured alternate (no key, no prices) fails every request
+        # loudly now rather than surfacing for the first time in the middle of an outage.
+        return FailoverClient(primary, _provider_client(fallback))
     # Name the EFFECTIVE bad value (`resolved`), not `provider`: on the "default" path `provider`
     # is the literal "default" (a valid request value) while `resolved` holds the actual offending
     # token, so interpolating `provider` would send a misconfigured LLM_DEFAULT_PROVIDER diagnosis
