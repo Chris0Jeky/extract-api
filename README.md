@@ -76,8 +76,11 @@ The `--live` accuracy harness, the load test and the Docker smoke read the calle
 Idempotency: `Idempotency-Key` + `sha256(payload)` is stored with the response.
 For a successful response, same key + same hash replays the stored response with
 `meta.replayed: true`, preserves the original `meta.cost_usd`, and makes no provider
-call or new provider spend. Same key + different hash is a 409; TTL 24h. This is
-a sequential replay contract; concurrent in-flight reservation is deferred in #42.
+call or new provider spend. Same key + different hash is a 409; TTL 24h. A concurrent
+same-key request waits for the one in flight, then replays it or gets the 409, so duplicates
+make one provider call (#42). That lock is per process; the image pins one uvicorn worker on one
+store (ADR 0004), and the cross-replica reservation in ADR 0004 waits for a shared store.
+Expired rows are swept when the store opens and hourly from the serving path.
 
 Invoice line-item quantities must be finite numbers. NaN, infinity and numeric
 overflow fail strict validation and enter the existing validation-retry loop.

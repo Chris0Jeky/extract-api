@@ -14,13 +14,22 @@ The store is a thin interface so the gateway-era Postgres swap is one adapter.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sqlite3
+import threading
 import time
 import uuid
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from typing import Protocol
+
+logger = logging.getLogger("extract.api")
+
+# How often the serving path reclaims expired rows. Without it the file grows until the disk
+# fills and readiness fails; lazy expiry on get() only ever removes a key that is asked for.
+SWEEP_INTERVAL_S = 3600.0
 
 
 def payload_hash(body: bytes) -> str:
@@ -65,7 +74,9 @@ class SqliteIdempotencyStore:
     One connection is opened per operation (so each request thread gets its own and
     sqlite's default same-thread check is satisfied), with a busy timeout so brief
     write contention waits rather than failing. Entries older than the TTL are treated
-    as absent on read and removed; `sweep` reclaims them in bulk.
+    as absent on read and removed; `sweep` reclaims them in bulk, once when the store opens
+    and then from `put` at most every `sweep_interval_s`, so the serving path keeps the
+    file bounded by one TTL of traffic.
     """
 
     def __init__(
@@ -75,12 +86,17 @@ class SqliteIdempotencyStore:
         *,
         busy_timeout_s: float = 5.0,
         require_persistent_mount: bool = False,
+        sweep_interval_s: float = SWEEP_INTERVAL_S,
     ) -> None:
         self._db_path = db_path
         self._ttl_hours = ttl_hours
         self._busy_timeout_s = busy_timeout_s
         self._require_persistent_mount = require_persistent_mount
+        self._sweep_interval_s = sweep_interval_s
+        self._sweep_lock = threading.Lock()
         self._store_id = self._init_db()
+        self._last_sweep = time.monotonic()
+        self._sweep_logged()
 
     @property
     def store_id(self) -> str:
@@ -182,6 +198,31 @@ class SqliteIdempotencyStore:
                 ),
             )
             conn.commit()
+        self._sweep_if_due()
+
+    def _sweep_if_due(self) -> None:
+        # One sweeper at a time, and none at all until the interval has passed: a non-blocking
+        # acquire means a concurrent put never waits on another thread's sweep.
+        if time.monotonic() - self._last_sweep < self._sweep_interval_s:
+            return
+        if not self._sweep_lock.acquire(blocking=False):
+            return
+        try:
+            if time.monotonic() - self._last_sweep >= self._sweep_interval_s:
+                self._last_sweep = time.monotonic()
+                self._sweep_logged()
+        finally:
+            self._sweep_lock.release()
+
+    def _sweep_logged(self) -> None:
+        # Cleanup, not the request's work: by now the response is committed (or the store just
+        # opened), so a failed sweep is logged loudly and retried at the next interval rather
+        # than turning a paid, stored extraction into a 500. A store that cannot write at all
+        # still fails its own writes and the readiness probe.
+        try:
+            self.sweep()
+        except sqlite3.Error as exc:
+            logger.error("idempotency sweep failed: %s: %s", type(exc).__name__, exc)
 
     def sweep(self) -> int:
         cutoff = time.time() - self._ttl_seconds()
@@ -206,6 +247,42 @@ class SqliteIdempotencyStore:
                 (key, created_at_epoch),
             )
             conn.commit()
+
+
+class KeyLocks:
+    """One lock per in-flight Idempotency-Key, so a concurrent duplicate waits for the first.
+
+    The service runs one process on one store (one replica, and the image pins
+    `--workers 1`), so an in-process lock is the whole reservation: the first request for a
+    key extracts while a concurrent same-key request waits, then reads the stored result and
+    replays it (or gets 409 for a different payload). If the first request fails, nothing was
+    stored and the waiter runs its own extraction. Entries are dropped when no request holds
+    or waits on the key, so the map stays bounded by the requests in flight.
+    """
+
+    def __init__(self) -> None:
+        self._guard = threading.Lock()
+        self._locks: dict[str, tuple[threading.Lock, int]] = {}
+
+    @contextmanager
+    def hold(self, key: str) -> Iterator[None]:
+        with self._guard:
+            lock, users = self._locks.get(key, (threading.Lock(), 0))
+            self._locks[key] = (lock, users + 1)
+        try:
+            with lock:
+                yield
+        finally:
+            with self._guard:
+                lock, users = self._locks[key]
+                if users == 1:
+                    del self._locks[key]
+                else:
+                    self._locks[key] = (lock, users - 1)
+
+    def __len__(self) -> int:
+        with self._guard:
+            return len(self._locks)
 
 
 def _on_root_filesystem(db_path: str) -> bool:
