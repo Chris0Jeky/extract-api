@@ -14,6 +14,7 @@ The store is a thin interface so the gateway-era Postgres swap is one adapter.
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import sqlite3
 import threading
@@ -23,6 +24,8 @@ from collections.abc import Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from typing import Protocol
+
+logger = logging.getLogger("extract.api")
 
 # How often the serving path reclaims expired rows. Without it the file grows until the disk
 # fills and readiness fails; lazy expiry on get() only ever removes a key that is asked for.
@@ -93,7 +96,7 @@ class SqliteIdempotencyStore:
         self._sweep_lock = threading.Lock()
         self._store_id = self._init_db()
         self._last_sweep = time.monotonic()
-        self.sweep()
+        self._sweep_logged()
 
     @property
     def store_id(self) -> str:
@@ -207,9 +210,19 @@ class SqliteIdempotencyStore:
         try:
             if time.monotonic() - self._last_sweep >= self._sweep_interval_s:
                 self._last_sweep = time.monotonic()
-                self.sweep()
+                self._sweep_logged()
         finally:
             self._sweep_lock.release()
+
+    def _sweep_logged(self) -> None:
+        # Cleanup, not the request's work: by now the response is committed (or the store just
+        # opened), so a failed sweep is logged loudly and retried at the next interval rather
+        # than turning a paid, stored extraction into a 500. A store that cannot write at all
+        # still fails its own writes and the readiness probe.
+        try:
+            self.sweep()
+        except sqlite3.Error as exc:
+            logger.error("idempotency sweep failed: %s: %s", type(exc).__name__, exc)
 
     def sweep(self) -> int:
         cutoff = time.time() - self._ttl_seconds()
@@ -239,8 +252,8 @@ class SqliteIdempotencyStore:
 class KeyLocks:
     """One lock per in-flight Idempotency-Key, so a concurrent duplicate waits for the first.
 
-    The service runs one process on one store (ADR 0004: a single replica and a single
-    uvicorn worker), so an in-process lock is the whole reservation: the first request for a
+    The service runs one process on one store (one replica, and the image pins
+    `--workers 1`), so an in-process lock is the whole reservation: the first request for a
     key extracts while a concurrent same-key request waits, then reads the stored result and
     replays it (or gets 409 for a different payload). If the first request fails, nothing was
     stored and the waiter runs its own extraction. Entries are dropped when no request holds

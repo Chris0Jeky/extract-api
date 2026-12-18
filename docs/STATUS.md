@@ -68,7 +68,7 @@ These tasks remain open. The README keeps its numbers-pending statement.
 ## Deferred and closed follow-ups
 
 Concurrent same-key requests now wait for the one in flight and make one provider
-call (#42, in-process: one worker, one store); the cross-replica reservation in ADR 0004
+call (#42, in-process: the image pins one worker, one store); the cross-replica reservation in ADR 0004
 waits for a shared store. The store sweeps expired rows on open and hourly. Invoice schema changes in #35 and #54 need
 coordinated `invoice.v2` work. Hook follow-ups #13, #83, and #167 remain open.
 The #88 integrity gap is covered by a verified upstream commit and SHA-256 pin,

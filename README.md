@@ -78,7 +78,7 @@ For a successful response, same key + same hash replays the stored response with
 `meta.replayed: true`, preserves the original `meta.cost_usd`, and makes no provider
 call or new provider spend. Same key + different hash is a 409; TTL 24h. A concurrent
 same-key request waits for the one in flight, then replays it or gets the 409, so duplicates
-make one provider call (#42). That lock is per process; the service runs one process on one
+make one provider call (#42). That lock is per process; the image pins one uvicorn worker on one
 store (ADR 0004), and the cross-replica reservation in ADR 0004 waits for a shared store.
 Expired rows are swept when the store opens and hourly from the serving path.
 

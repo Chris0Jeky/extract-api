@@ -498,11 +498,16 @@ class _GatedClient:
         self.release = threading.Event()
         self._fail_first = fail_first
         self._lock = threading.Lock()
+        self.later_calls_after_release: list[bool] = []
 
     def complete(self, **kwargs) -> CompletionResult:
         with self._lock:
             self.calls += 1
             first = self.calls == 1
+        if not first:
+            # A later call must come after the first was released: a duplicate that did not
+            # wait for the in-flight request would call while the first is still blocked.
+            self.later_calls_after_release.append(self.release.is_set())
         if first:
             self.entered.set()
             assert self.release.wait(5), "test did not release the gated client"
@@ -576,3 +581,4 @@ def test_a_waiter_runs_its_own_extraction_when_the_first_fails(monkeypatch, tmp_
     assert second.status_code == 200
     assert second.json()["meta"]["replayed"] is False
     assert gated.calls == 2
+    assert gated.later_calls_after_release == [True]

@@ -145,3 +145,44 @@ def test_key_locks_drop_idle_entries():
     with locks.hold("a"):
         assert len(locks) == 1
     assert len(locks) == 0
+
+
+def test_key_locks_make_a_waiter_wait_and_survive_an_exception():
+    import threading
+
+    from api.idempotency import KeyLocks
+
+    locks = KeyLocks()
+    order: list[str] = []
+    holding = threading.Event()
+
+    def first():
+        try:
+            with locks.hold("k"):
+                holding.set()
+                time.sleep(0.2)
+                order.append("first")
+                raise RuntimeError("boom")
+        except RuntimeError:
+            pass
+
+    t = threading.Thread(target=first)
+    t.start()
+    assert holding.wait(2)
+    with locks.hold("k"):
+        order.append("second")
+    t.join(2)
+    assert order == ["first", "second"]
+    assert len(locks) == 0
+
+
+def test_a_failed_sweep_is_logged_not_raised(tmp_path, monkeypatch, caplog):
+    store = SqliteIdempotencyStore(str(tmp_path / "idem.sqlite"), sweep_interval_s=0)
+
+    def locked():
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(store, "sweep", locked)
+    store.put("k", _stored())  # the row is committed; the sweep failure must not raise
+    assert store.get("k") is not None
+    assert "idempotency sweep failed" in caplog.text
