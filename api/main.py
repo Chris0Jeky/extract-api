@@ -49,6 +49,7 @@ from api.observability import (
     note_meta,
     note_request,
     note_retry,
+    note_served,
 )
 from llm.client import get_client
 from llm.errors import ProviderError, ProviderTimeout
@@ -101,6 +102,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             client, model_cls, system=system, content=content, on_retry=note_retry
         )
     except ProviderTimeout as exc:
+        note_served(client)
         # Subclass of ProviderError, so catch it first to keep its 504 code. Log only the
         # provider and exception class: upstream detail can echo documents or credentials.
         # Reconcile any spend incurred before the failure so the budget cannot be defeated.
@@ -111,6 +113,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             ErrorCode.provider_timeout, detail=f"the {exc.provider} provider timed out"
         ) from exc
     except ProviderError as exc:
+        note_served(client)
         # Covers ProviderError + ProviderRefusal + ProviderTruncation (all 502 in v1; a
         # dedicated refusal/truncation code is a future taxonomy decision). Keep upstream
         # text out of both logs and client responses, including model-generated refusals.
@@ -121,6 +124,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             ErrorCode.provider_error, detail=f"the {exc.provider} provider call failed"
         ) from exc
     except ExtractionFailed as exc:
+        note_served(client)
         # Strict validation failed on every attempt: 422 with the full per-attempt trail
         # (JSON-safe by construction) so the caller sees exactly what broke. The attempts
         # were billed, so reconcile their cost into the budget (a failure-heavy stream must
@@ -133,6 +137,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             extra={"attempts": exc.attempts, "trail": exc.trail, "cost_usd": exc.cost_usd},
         ) from exc
 
+    note_served(client)
     # Reconcile the request's actual spend (across all attempts) into the running budget.
     budget.add(result.cost_usd)
     data = model.model_dump(mode="json")
