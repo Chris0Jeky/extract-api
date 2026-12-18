@@ -2,12 +2,12 @@
 
 Measured on the 10 REVIEWED invoice fixtures through `scripts/credits_accuracy_run.py` (estate API credits, caller `extract_accuracy`, owner approval recorded on agent-hq decision `extract-api-paid-accuracy-run-20261218`). One provider per run, no failover, no SDK retries; deterministic scoring, no LLM judge. Job postings have no REVIEWED fixtures yet and are not measured.
 
-| provider | model | exact-match | hallucinated-field rate | null-handling | failed | cost | p50 / p95 latency |
+| provider | model | exact-match | hallucinated-field rate | null-handling | failed | cost | p50 / p95 provider-call latency |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | anthropic | claude-sonnet-5-5 | 97.3% (107/110) | 6.9% (2/29) | 93.1% (27/29) | 0/10 | $0.0444 | 1812 / 4051 ms |
 | openai | gpt-6.3-astra | 100.0% (110/110) | 0.0% (0/29) | 100.0% (29/29) | 0/10 | $0.0212 | 3254 / 6345 ms |
 
-Every request took one attempt. Ledger settlements: anthropic reservation `deebb08ffa7b48ecbad8ba4f0392a700` reconciled at $0.044370 (bound $1.733396), openai `50a60d66a50c4f6fa48d1a1bcbb6ad5c` at $0.021242 (bound $1.733396). Ten fixtures is a small sample: one field error moves exact-match by about 0.9 points.
+Every request took one attempt. Ledger settlements: anthropic reservation `deebb08ffa7b48ecbad8ba4f0392a700` reconciled at $0.044370 (bound $1.733396), openai `50a60d66a50c4f6fa48d1a1bcbb6ad5c` at $0.021242 (bound $1.733396). Latency is provider-call time (`latency_ms`), not end-to-end request time; with 10 samples the nearest-rank p95 is the slowest call, and the first request of each run took longer end to end (17.8 s Anthropic, 7.9 s OpenAI, client start-up included). Ten fixtures is a small sample: one field error moves exact-match by about 0.9 points.
 
 ## Full wrapper output
 

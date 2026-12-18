@@ -156,9 +156,10 @@ secret, a public effect or spend. Nothing is provisioned until then.
 
 ## Owner decisions open
 
-- [x] **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
+- [ ] **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
   to a question capping the run at $20 on the credits). Invoice run done through the credits wrapper;
-  a further paid run above that cap needs a new answer.
+  a further paid run above that cap needs a new answer. Marked acted on the agent-hq card (PR #228);
+  open until someone other than the acting session runs `verify`.
 
 ## Cut line
 
