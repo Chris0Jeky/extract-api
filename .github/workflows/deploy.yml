@@ -89,6 +89,14 @@ jobs:
         with:
           ref: ${{ inputs.revision }}
           persist-credentials: false
+      # A revision from before the live spend-cap gate would serve uncapped paid calls, and the
+      # readiness probe below runs only after the host has already switched to it.
+      - name: Refuse a revision without the spend-cap guard
+        run: |
+          if ! grep -q 'budget.require_for_live()' api/main.py; then
+            echo 'revision predates the live spend-cap guard; refusing to deploy it' >&2
+            exit 1
+          fi
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Authenticate for registry reads
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
@@ -188,14 +196,14 @@ jobs:
                 -o "$RUNNER_TEMP/ready.json" -w '%{http_code}') &&
                 [[ "$status" == 200 ]] &&
                 jq -e --arg revision "$REVISION" \
-                  '.revision == $revision and .caller_auth_configured == true' \
+                  '.revision == $revision and .caller_auth_configured == true and .budget_configured == true' \
                   "$RUNNER_TEMP/ready.json" > /dev/null; then
               printf 'Verified deployed revision: `%s`\n' "$REVISION" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep 10
           done
-          echo 'deployment timed out waiting for the requested revision with caller auth configured' >&2
+          echo 'deployment timed out waiting for the requested revision with caller auth and a spend cap configured' >&2
           printf 'Rollback: gh workflow run deploy.yml -f revision=%s -f target=%s\n' \
             "${PREVIOUS_REVISION:-<previous-revision-unavailable>}" "$TARGET" >&2
           exit 1

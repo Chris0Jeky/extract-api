@@ -12,7 +12,8 @@ present, a key + payload-hash match replays the stored response with no model ca
 (`replayed:true`), and a key reused with a different payload returns
 `idempotency_conflict` (409) (T12). `/healthz` stays a trivial liveness probe; `/readyz` is
 the platform health check (ADR 0005): it proves the idempotency store can write and reports
-the image revision and provider mode, so a deploy with a broken disk never goes live.
+the image revision and provider mode, so a deploy with a broken disk never goes live. In live
+mode it also refuses readiness when no spend cap is set and the named opt-out is absent.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ from api.errors import ErrorCode, ExtractError, error_response, install_error_ha
 from api.idempotency import (
     EphemeralStoreError,
     IdempotencyStore,
+    KeyLocks,
     SqliteIdempotencyStore,
     StoredResponse,
     payload_hash,
@@ -48,6 +50,7 @@ from api.observability import (
     note_meta,
     note_request,
     note_retry,
+    note_served,
 )
 from llm.client import get_client
 from llm.errors import ProviderError, ProviderTimeout
@@ -67,6 +70,11 @@ def _field_confidence(data: dict[str, Any]) -> dict[str, float]:
     the honest reading, not a low-quality extraction.
     """
     return {key: (0.0 if value is None else 1.0) for key, value in data.items()}
+
+
+def _fixture_mode() -> bool:
+    """The same env read get_client makes: fixture mode is the only mode that cannot spend."""
+    return os.environ.get("LLM_PROVIDER_MODE") == "fixture"
 
 
 def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractResponse:
@@ -90,7 +98,10 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             ErrorCode.validation_failed,
             detail="content is empty or whitespace-only; nothing to extract",
         )
-    # Enforce the per-run USD budget before spending on the provider call (no-op if disabled).
+    # A paid provider never runs uncapped by accident: live mode needs a cap or the named
+    # opt-out (api/budget.py). Then enforce the cap before spending on the provider call.
+    if not _fixture_mode():
+        budget.require_for_live()
     budget.check()
     client = get_client(request.provider)
     note_client(client)
@@ -100,6 +111,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             client, model_cls, system=system, content=content, on_retry=note_retry
         )
     except ProviderTimeout as exc:
+        note_served(client)
         # Subclass of ProviderError, so catch it first to keep its 504 code. Log only the
         # provider and exception class: upstream detail can echo documents or credentials.
         # Reconcile any spend incurred before the failure so the budget cannot be defeated.
@@ -110,6 +122,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             ErrorCode.provider_timeout, detail=f"the {exc.provider} provider timed out"
         ) from exc
     except ProviderError as exc:
+        note_served(client)
         # Covers ProviderError + ProviderRefusal + ProviderTruncation (all 502 in v1; a
         # dedicated refusal/truncation code is a future taxonomy decision). Keep upstream
         # text out of both logs and client responses, including model-generated refusals.
@@ -120,6 +133,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             ErrorCode.provider_error, detail=f"the {exc.provider} provider call failed"
         ) from exc
     except ExtractionFailed as exc:
+        note_served(client)
         # Strict validation failed on every attempt: 422 with the full per-attempt trail
         # (JSON-safe by construction) so the caller sees exactly what broke. The attempts
         # were billed, so reconcile their cost into the budget (a failure-heavy stream must
@@ -132,6 +146,7 @@ def _run_extract(request: ExtractRequest, budget: BudgetGuard) -> ExtractRespons
             extra={"attempts": exc.attempts, "trail": exc.trail, "cost_usd": exc.cost_usd},
         ) from exc
 
+    note_served(client)
     # Reconcile the request's actual spend (across all attempts) into the running budget.
     budget.add(result.cost_usd)
     data = model.model_dump(mode="json")
@@ -184,7 +199,11 @@ def _validate_idempotency_key(idempotency_key: str) -> str:
 
 
 def _run_extract_idempotent(
-    store: IdempotencyStore, key: str, request: ExtractRequest, budget: BudgetGuard
+    store: IdempotencyStore,
+    key: str,
+    request: ExtractRequest,
+    budget: BudgetGuard,
+    key_locks: KeyLocks,
 ) -> ExtractResponse:
     """Idempotent extraction: check the store before any model call.
 
@@ -194,11 +213,23 @@ def _run_extract_idempotent(
     reused with a different payload we fail loud with `idempotency_conflict` (409). Only a
     successful 200 is stored, so a transient failure stays retryable under the same key.
 
-    This guarantee is for SEQUENTIAL requests. Concurrent same-key requests can both miss
-    `get` and both run before either `put`s (the model call sits in the get/put window);
-    atomic reservation for that case is tracked in issue #42.
+    Concurrent same-key requests are serialized by `key_locks` (issue #42): the first runs
+    while the others wait, then each reads the stored row and replays it or gets 409, so a
+    duplicate never makes a second provider call. If the first fails nothing is stored, and
+    the next waiter runs its own extraction. The lock is per process; the service runs one.
     """
     request_hash = payload_hash(request.model_dump_json().encode())
+    with key_locks.hold(key):
+        return _replay_or_run(store, key, request, request_hash, budget)
+
+
+def _replay_or_run(
+    store: IdempotencyStore,
+    key: str,
+    request: ExtractRequest,
+    request_hash: str,
+    budget: BudgetGuard,
+) -> ExtractResponse:
     existing = store.get(key)
     if existing is not None:
         if existing.payload_sha256 != request_hash:
@@ -343,6 +374,7 @@ def create_app(
     # serving requests that never use idempotency) performs no filesystem I/O. An injected
     # store / budget (tests, smoke) is used as-is; otherwise both come from env.
     cached_store: IdempotencyStore | None = idempotency_store
+    key_locks = KeyLocks()
     budget_guard = budget if budget is not None else budget_from_env()
 
     def _store() -> IdempotencyStore:
@@ -405,14 +437,22 @@ def create_app(
             raise ExtractError(
                 ErrorCode.internal_error, detail="the idempotency store is not ready"
             ) from exc
+        fixture = _fixture_mode()
+        if not fixture and not budget_guard.enabled:
+            # Not ready to take paid traffic: the platform health check keeps an uncapped live
+            # deploy out of service. The named opt-out does not make it ready either: it lets a
+            # local or dev /v1/extract run uncapped, but a platform that gates on /readyz never
+            # takes such an instance live. The extract path refuses the no-opt-out case itself.
+            logger.error("readiness probe failed: live mode without a spend cap")
+            raise ExtractError(ErrorCode.internal_error, detail="the spend cap is not configured")
         return {
             "status": "ready",
             "revision": os.environ.get("EXTRACT_API_REVISION") or "unknown",
             "idempotency_store_id": store_id,
-            "provider_mode": (
-                "fixture" if os.environ.get("LLM_PROVIDER_MODE") == "fixture" else "live"
-            ),
+            "provider_mode": "fixture" if fixture else "live",
             "caller_auth_configured": bool(caller_key_hashes),
+            "budget_configured": budget_guard.enabled,
+            "budget_uncapped_opt_out": budget_guard.uncapped,
         }
 
     # A plain `def` (not async): the provider call is blocking I/O, so Starlette runs
@@ -435,7 +475,7 @@ def create_app(
             # Name the store that answered, so a client retrying a key can see when the retry
             # reached a different store (a second replica or a replaced disk) and was not replayed.
             response.headers["X-Idempotency-Store"] = store.store_id
-            result = _run_extract_idempotent(store, key, request, budget_guard)
+            result = _run_extract_idempotent(store, key, request, budget_guard, key_locks)
         note_meta(result.meta)
         return result
 

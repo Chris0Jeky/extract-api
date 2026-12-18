@@ -102,8 +102,8 @@ rehearsal results do not measure provider accuracy.
   body prevents provider work if the auth check regresses.
 - Idempotency: `Idempotency-Key` + `sha256(payload)`; same key+hash replays
   (`replayed:true`, no model call); same key+different hash is 409; TTL 24h;
-  SQLite (ADR 0004). This is a sequential replay contract; concurrent in-flight
-  deduplication remains deferred in #42.
+  SQLite (ADR 0004). A concurrent same-key request waits for the one in flight
+  (per-process lock; the image pins one worker), so duplicates make one provider call (#42).
 - Structured outputs guarantee SHAPE, not SEMANTICS (ADR 0002): cross-field and
   value constraints are Pydantic validators after parse, which is what the retry
   loop catches. The seam is text-based: `complete(json_schema)` returns raw JSON

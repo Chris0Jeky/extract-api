@@ -199,7 +199,10 @@ def test_deploy_waits_for_http_200_and_revision_and_gates_fixture_smoke() -> Non
     ready = _step(job, "Verify the deployed revision")["run"]
     assert "SECONDS + 600" in ready
     assert '[[ "$status" == 200 ]]' in ready
-    assert ".revision == $revision and .caller_auth_configured == true" in ready
+    assert (
+        ".revision == $revision and .caller_auth_configured == true"
+        " and .budget_configured == true" in ready
+    )
     assert "gh workflow run deploy.yml -f revision=%s -f target=%s" in ready
     assert "exit 1" in ready
     smoke = _step(job, "Verify one deterministic fixture extraction")
@@ -271,17 +274,27 @@ sleep() { SECONDS=601; }
     )
 
 
+_CAPPED = {"budget_configured": True}
+
+
 @pytest.mark.parametrize(
     ("status", "body", "accepted"),
     [
-        (200, {"revision": "a" * 40, "caller_auth_configured": True}, True),
-        (200, {"revision": "a" * 40, "caller_auth_configured": False}, False),
-        (200, {"revision": "a" * 40}, False),
-        (200, {"revision": "a" * 40, "caller_auth_configured": "true"}, False),
-        (200, {"revision": "a" * 40, "caller_auth_configured": 1}, False),
-        (200, {"revision": "a" * 40, "caller_auth_configured": None}, False),
-        (200, {"revision": "b" * 40, "caller_auth_configured": True}, False),
-        (500, {"revision": "a" * 40, "caller_auth_configured": True}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": True, **_CAPPED}, True),
+        (200, {"revision": "a" * 40, "caller_auth_configured": False, **_CAPPED}, False),
+        (200, {"revision": "a" * 40, **_CAPPED}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": "true", **_CAPPED}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": 1, **_CAPPED}, False),
+        (200, {"revision": "a" * 40, "caller_auth_configured": None, **_CAPPED}, False),
+        (200, {"revision": "b" * 40, "caller_auth_configured": True, **_CAPPED}, False),
+        (500, {"revision": "a" * 40, "caller_auth_configured": True, **_CAPPED}, False),
+        # A process without a spend cap must never pass a deploy.
+        (
+            200,
+            {"revision": "a" * 40, "caller_auth_configured": True, "budget_configured": False},
+            False,
+        ),
+        (200, {"revision": "a" * 40, "caller_auth_configured": True}, False),
     ],
 )
 def test_deploy_requires_the_requested_revision_with_auth_configured(
@@ -424,3 +437,110 @@ def test_scan_diagnostics_survive_a_failed_gate_without_promoting() -> None:
         step = _step(published, name)
         assert "if" not in step
         assert "continue-on-error" not in step
+
+
+_MERGES_OR_APPROVES = "|".join(
+    (
+        r"gh\s+pr\s+(?:merge|review)",
+        r"merge_method",
+        r"/merge\b",
+        r"pulls\.(?:merge|createReview)",
+        r"pulls/.*?/(?:reviews|merge)\b",
+        r"enablePullRequestAutoMerge|mergePullRequest|addPullRequestReview",
+        r"--approve",
+        r"^\s*(?:- )?uses:\s*\S*(?:merge|approve)",
+    )
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        'gh pr merge --auto --merge "$PR_URL"',
+        "await github.rest.pulls.merge({ ...context.repo, pull_number: 1 })",
+        "await github.rest.pulls.createReview({ event: 'APPROVE' })",
+        'gh pr review "$PR_URL" --approve',
+        "      - uses: pascalgn/automerge-action@v0",
+        "      - uses: hmarr/auto-approve-action@v4",
+        "mutation { enablePullRequestAutoMerge(input: {}) { clientMutationId } }",
+        "github.request('POST /repos/{owner}/{repo}/pulls/{pull_number}/reviews', {})",
+        'curl -X POST "$API/pulls/${{ github.event.pull_request.number }}/reviews"',
+    ],
+)
+def test_merge_guard_catches_each_route(line: str) -> None:
+    assert re.search(_MERGES_OR_APPROVES, line, flags=re.IGNORECASE | re.MULTILINE)
+
+
+def test_merge_guard_allows_the_merge_queue_trigger() -> None:
+    # ci.yml runs on merge_group; triggering on the queue merges nothing.
+    assert not re.search(_MERGES_OR_APPROVES, "  merge_group:\n", flags=re.IGNORECASE)
+
+
+def test_no_workflow_merges_a_pull_request() -> None:
+    # Every merge goes through ~/.claude/tools/estate_merge.py (AGENTS.md), which a hosted
+    # workflow cannot run; a workflow merge would skip its exact-head and journal checks.
+    for path in sorted(_WORKFLOWS.glob("*.y*ml")):
+        text = path.read_text(encoding="utf-8")
+        flags = re.IGNORECASE | re.MULTILINE
+        assert not re.search(_MERGES_OR_APPROVES, text, flags=flags), path.name
+
+
+def test_dependabot_triage_only_comments() -> None:
+    workflow = _workflow("dependabot-triage.yml")
+    assert workflow["permissions"] == {"pull-requests": "write"}
+    job = workflow["jobs"]["triage"]
+    assert job["if"] == "github.actor == 'dependabot[bot]'"
+    runs = [step["run"] for step in job["steps"] if "run" in step]
+    assert len(runs) == 2
+    # Each step is exactly one comment command: nothing chained, nothing appended.
+    for run in runs:
+        assert re.fullmatch(r'gh pr comment "\$PR_URL" --body "[^"$`\\]*"', run.strip()), run
+    eligible = _step(
+        job, "Mark patch/minor dev + transitive as eligible for the estate merge route"
+    )
+    assert "estate_merge.py" in eligible["run"]
+    # Only patch/minor and only development or transitive dependencies are marked eligible.
+    assert eligible["if"].split() == [
+        'contains(fromJSON(\'["version-update:semver-patch",',
+        '"version-update:semver-minor"]\'),',
+        "steps.meta.outputs.update-type)",
+        "&&",
+        'contains(fromJSON(\'["direct:development",',
+        '"indirect"]\'),',
+        "steps.meta.outputs.dependency-type)",
+    ]
+
+
+def test_deploy_refuses_a_revision_without_the_spend_cap_guard_before_deploying() -> None:
+    job = _workflow("deploy.yml")["jobs"]["deploy"]
+    guard = _step(job, "Refuse a revision without the spend-cap guard")
+    checkout = next(step for step in job["steps"] if "actions/checkout@" in step.get("uses", ""))
+    index = job["steps"].index(guard)
+    assert index > job["steps"].index(checkout)
+    for name in ("Deploy the digest to Render", "Update Railway source and deploy the digest"):
+        assert index < job["steps"].index(_step(job, name))
+    assert "grep -q 'budget.require_for_live()' api/main.py" in guard["run"]
+    # The guard must stop the job and must read the revision being deployed, not main.
+    assert "continue-on-error" not in guard and "if" not in guard
+    assert checkout["with"]["ref"] == "${{ inputs.revision }}"
+    assert "exit 1" in guard["run"]
+    # The guard's marker must exist in this revision, or every deploy of it would be refused.
+    assert "budget.require_for_live()" in (_ROOT / "api" / "main.py").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("source", "accepted"),
+    [
+        ("    if not _fixture_mode():\n        budget.require_for_live()\n", True),
+        ("    budget.check()\n", False),
+    ],
+)
+def test_spend_cap_guard_step_runs(tmp_path: Path, source: str, accepted: bool) -> None:
+    (tmp_path / "api").mkdir()
+    (tmp_path / "api" / "main.py").write_text(source, encoding="utf-8")
+    script = _step(
+        _workflow("deploy.yml")["jobs"]["deploy"], "Refuse a revision without the spend-cap guard"
+    )["run"]
+    result = _bash('cd "$TEST_DIR"\n' + script, {"TEST_DIR": str(tmp_path)})
+    assert (result.returncode == 0) is accepted, result.stderr
+    assert ("predates the live spend-cap guard" in result.stderr) is not accepted

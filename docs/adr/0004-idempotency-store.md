@@ -67,7 +67,9 @@ holding. The store is therefore a single-writer authority, and that is enforced,
    disk also shows up as a new id.
 
 Several processes sharing one file on one host (uvicorn `--workers`, or compose replicas on
-one named volume) are still one store: SQLite's file locking serialises them correctly.
+one named volume) are still one store: SQLite's file locking serialises them correctly. The
+in-flight wait for a concurrent same-key request (#42) is a per-process lock, though, so the
+image pins `--workers 1`; more processes would need the atomic reservation below.
 
 ### When to build a shared authority
 

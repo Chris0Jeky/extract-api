@@ -76,8 +76,11 @@ The `--live` accuracy harness, the load test and the Docker smoke read the calle
 Idempotency: `Idempotency-Key` + `sha256(payload)` is stored with the response.
 For a successful response, same key + same hash replays the stored response with
 `meta.replayed: true`, preserves the original `meta.cost_usd`, and makes no provider
-call or new provider spend. Same key + different hash is a 409; TTL 24h. This is
-a sequential replay contract; concurrent in-flight reservation is deferred in #42.
+call or new provider spend. Same key + different hash is a 409; TTL 24h. A concurrent
+same-key request waits for the one in flight, then replays it or gets the 409, so duplicates
+make one provider call (#42). That lock is per process; the image pins one uvicorn worker on one
+store (ADR 0004), and the cross-replica reservation in ADR 0004 waits for a shared store.
+Expired rows are swept when the store opens and hourly from the serving path.
 
 Invoice line-item quantities must be finite numbers. NaN, infinity and numeric
 overflow fail strict validation and enter the existing validation-retry loop.
@@ -141,7 +144,9 @@ provisioning and gateway trace evidence also remain open. Tasks live in
 Deployment verification requires `/readyz` to report startup-captured
 `caller_auth_configured: true`, followed by a keyless extraction probe returning
 401. The probe uses an invalid `{}` body to prevent provider work on an auth
-regression. See `docs/ops/RUNBOOK.md` for the operational steps.
+regression. In live mode `/readyz` is not ready (500) and `/v1/extract` refuses until
+`EXTRACT_BUDGET_USD` sets a spend cap; `budget_configured` reports it. The named local/dev opt-out
+`EXTRACT_BUDGET_UNCAPPED=1` lets `/v1/extract` run uncapped but keeps `/readyz` not ready. See `docs/ops/RUNBOOK.md` for the operational steps.
 
 ## Development
 

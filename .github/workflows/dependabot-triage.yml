@@ -1,0 +1,42 @@
+# Classify Dependabot PRs; never merge them. Every merge, Dependabot's included, goes
+# through the estate merge tool (~/.claude/tools/estate_merge.py; AGENTS.md "Dependabot"),
+# which merges only the exact head, after the aging floor and green CI, and journals the
+# merging model and runtime. A workflow cannot run that tool (it lives on the agent host),
+# so this job only marks the route: patch/minor development and transitive bumps are
+# eligible for an agent merge once CI is green and the review its size needs is done; majors and direct-production bumps need a
+# review first. tests/test_workflows.py pins that no workflow merges a PR.
+name: dependabot-triage
+
+on: pull_request
+
+permissions:
+  pull-requests: write
+
+jobs:
+  triage:
+    if: github.actor == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch metadata
+        id: meta
+        uses: dependabot/fetch-metadata@v3
+
+      - name: Mark patch/minor dev + transitive as eligible for the estate merge route
+        if: |
+          contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
+          && contains(fromJSON('["direct:development", "indirect"]'), steps.meta.outputs.dependency-type)
+        run: |
+          gh pr comment "$PR_URL" --body "Patch/minor development or transitive bump: eligible for an agent merge through estate_merge.py once CI is green and the review its size needs is done (AGENTS.md, Dependabot)."
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Leave majors / direct-production for review
+        if: |
+          steps.meta.outputs.update-type == 'version-update:semver-major'
+          || steps.meta.outputs.dependency-type == 'direct:production'
+        run: |
+          gh pr comment "$PR_URL" --body "Major or direct-production bump: needs a review under the merge law before an estate_merge.py merge."
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
