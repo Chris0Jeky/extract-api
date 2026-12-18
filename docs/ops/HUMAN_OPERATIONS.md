@@ -14,14 +14,13 @@ These require repo-admin access in the GitHub UI. Do them once; record the date.
 
 ## Auto-merge
 
-- Enable "Allow auto-merge" (Settings -> General) so
-  `dependabot-auto-merge.yml` can complete patch/minor dev+transitive bumps once
-  CI is green. Allow GitHub Actions to approve pull requests if you want the
-  auto-approve step to function.
+- None needed. No workflow merges: `dependabot-triage.yml` only comments, and
+  agents merge eligible Dependabot bumps through `estate_merge.py` (AGENTS.md).
+  "Allow auto-merge" can stay off.
 
 ## Hardening follow-ups
 
-- **Pin action SHAs.** `ci.yml` and `dependabot-auto-merge.yml` currently use
+- **Pin action SHAs.** `ci.yml` and `dependabot-triage.yml` currently use
   version tags. Before the repo is public, pin each `uses:` to a commit SHA with
   a `# vX` comment. Dependabot's `github-actions` updates keep them current.
 - **gitleaks.** Free for personal/public repos; confirm the first run is green.

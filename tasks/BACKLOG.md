@@ -14,7 +14,7 @@ This file is also the human-action backlog (`human_todo` in
   Dockerfile, compose, `.env.example`; FastAPI app with real `/healthz` and a
   stubbed extract endpoint; behavior modules raise `NotImplementedError`.
 - [x] **T0G Governance + harness.** CI (ruff + mypy strict + pytest +
-  fixtures-validate + gitleaks), dependabot + auto-merge, PR template, CODEOWNERS;
+  fixtures-validate + gitleaks), dependabot + triage (merges via estate_merge.py), PR template, CODEOWNERS;
   `.claude` hooks + skills with `make test-hooks`; AGENTS.md + CONTRIBUTING +
   agentic/ops/testing docs.
 - [x] **Schemas (real).** Strict `invoice.v1`, `job_posting.v1`, registry;

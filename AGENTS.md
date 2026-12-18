@@ -9,6 +9,22 @@ Review, merge, and commit policy has one home: the twelve global laws in
 `~/.claude/rules/laws.md` (Codex: `~/.codex/AGENTS.md`), applied at this repo's declared tier (**T2**,
 `.agent-harness/tier.json`). Nothing here restates it.
 
+## Merges, Dependabot's included
+
+Every merge goes through the estate merge tool, never `gh pr merge` or a workflow:
+
+```bash
+py -3 ~/.claude/tools/estate_merge.py Chris0Jeky/extract-api <N> --head <40-char sha> \
+  --actor agent:<model id> --runtime <claude|codex|...>
+```
+
+It merges only that exact head, after the aging floor and green CI, refuses a protected path
+without an escalated review, and journals who merged. `.github/workflows/dependabot-triage.yml`
+only comments on Dependabot PRs: patch/minor development and transitive bumps are eligible for
+that merge once CI is green; majors and direct-production bumps need a review first. Sweep them
+at a workflow checkpoint with `gh pr list --author app/dependabot`. No workflow may merge a PR
+(`tests/test_workflows.py` pins it).
+
 ## Review lenses specific to this repo
 
 Carry these into whatever review the tier calls for:

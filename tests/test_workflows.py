@@ -424,3 +424,25 @@ def test_scan_diagnostics_survive_a_failed_gate_without_promoting() -> None:
         step = _step(published, name)
         assert "if" not in step
         assert "continue-on-error" not in step
+
+
+def test_no_workflow_merges_a_pull_request() -> None:
+    # Every merge goes through ~/.claude/tools/estate_merge.py (AGENTS.md), which a hosted
+    # workflow cannot run; a workflow merge would skip its exact-head and journal checks.
+    for path in sorted(_WORKFLOWS.glob("*.y*ml")):
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"gh\s+pr\s+merge|merge_method|/merge\b", text), path.name
+
+
+def test_dependabot_triage_only_comments() -> None:
+    workflow = _workflow("dependabot-triage.yml")
+    assert workflow["permissions"] == {"pull-requests": "write"}
+    job = workflow["jobs"]["triage"]
+    assert job["if"] == "github.actor == 'dependabot[bot]'"
+    runs = [step["run"] for step in job["steps"] if "run" in step]
+    assert len(runs) == 2
+    assert all(run.strip().startswith('gh pr comment "$PR_URL"') for run in runs)
+    eligible = _step(
+        job, "Mark patch/minor dev + transitive as eligible for the estate merge route"
+    )
+    assert "estate_merge.py" in eligible["run"]
