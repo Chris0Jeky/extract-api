@@ -73,6 +73,7 @@ ALLOWED_FIELDS = (
     "content_bytes",
     "attempt",
     "retry_kinds",
+    "failed_over_from",
 )
 # Fields every /v1/extract access line carries (null when unknown on that path).
 EXTRACT_FIELDS = (
@@ -240,6 +241,14 @@ def note_client(client: object) -> None:
         model=getattr(client, "model", None),
         retry_class="none",
     )
+
+
+def note_served(client: object) -> None:
+    """Who actually served (or failed) the call: after a failover it is the alternate."""
+    note(provider=getattr(client, "provider", None), model=getattr(client, "model", None))
+    failed_over_from = getattr(client, "failed_over_from", None)
+    if failed_over_from is not None:
+        note(failed_over_from=failed_over_from)
 
 
 def note_retry(kinds: list[str]) -> None:
