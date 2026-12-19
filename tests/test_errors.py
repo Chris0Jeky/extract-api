@@ -112,8 +112,8 @@ def test_handlers_render_taxonomy():
 
     @app.get("/teapot")
     async def teapot() -> dict[str, str]:
-        # An HTTPException at a status the taxonomy has no code for (not 404/405) degrades
-        # to internal_error WITHOUT leaking exc.detail.
+        # An HTTPException at a status the taxonomy has no code for (not 401/404/405)
+        # degrades to internal_error WITHOUT leaking exc.detail.
         raise StarletteHTTPException(status_code=403, detail="forbidden token=SECRET")
 
     client = TestClient(app, raise_server_exceptions=False)
@@ -135,3 +135,27 @@ def test_handlers_render_taxonomy():
     assert r4.status_code == 500
     assert r4.json()["error"] == "internal_error"
     assert "SECRET" not in r4.text  # the original HTTPException detail is not echoed
+
+
+def test_raised_http_401_keeps_its_client_status():
+    # Issue #32: a dependency or route that raises HTTPException(401) must render as the
+    # 401 `unauthorized` taxonomy code, not degrade to a 500 internal_error. Its headers
+    # (the RFC 7235 WWW-Authenticate challenge) survive, as a 405's Allow header does.
+    app = FastAPI()
+    install_error_handlers(app)
+
+    @app.get("/locked")
+    async def locked() -> dict[str, str]:
+        raise StarletteHTTPException(
+            status_code=401,
+            detail="a valid API key is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    r = TestClient(app, raise_server_exceptions=False).get("/locked")
+    assert r.status_code == 401
+    assert r.json() == {
+        "error": ErrorCode.unauthorized.value,
+        "detail": "a valid API key is required",
+    }
+    assert r.headers["www-authenticate"] == "Bearer"

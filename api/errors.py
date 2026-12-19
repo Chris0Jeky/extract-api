@@ -55,9 +55,10 @@ STATUS_BY_CODE: dict[ErrorCode, int] = {
     ErrorCode.unauthorized: 401,
 }
 
-# Framework HTTPException statuses we render with a dedicated code; any other status this
-# app never raises directly degrades to internal_error.
+# Raised HTTPException statuses we render with their own taxonomy code, so a client error
+# keeps its client status (issue #32). Any status without a code degrades to internal_error.
 _CODE_BY_HTTP_STATUS: dict[int, ErrorCode] = {
+    401: ErrorCode.unauthorized,
     404: ErrorCode.not_found,
     405: ErrorCode.method_not_allowed,
 }
@@ -144,14 +145,15 @@ def install_error_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def _handle_http_exception(_: Request, exc: StarletteHTTPException) -> JSONResponse:
         # Framework routing errors (404 unknown route, 405 wrong method) carry a taxonomy
-        # code too (issue #28), so every non-200 has exactly one code.
+        # code too (issue #28), so every non-200 has exactly one code. A raised 401 keeps
+        # its status as `unauthorized` (issue #32) instead of degrading to a 500.
         code = _CODE_BY_HTTP_STATUS.get(exc.status_code)
         if code is None:
             # Unreachable today: this app only ever raises framework 404/405 (a wrong
             # Content-Type is a 422 RequestValidationError, not a 415). If a future path
-            # raises another HTTPException, log it and degrade to a sanitized internal_error
-            # rather than leaking exc.detail or inventing a code. Tracked: when such a path
-            # is added, preserve its client status and add the code (issue #32).
+            # raises a status with no taxonomy code (403, for one), log it and degrade to a
+            # sanitized internal_error rather than leaking exc.detail or inventing a code.
+            # A new code needs owner approval; add it here when one is approved (issue #32).
             logger.exception("unmapped HTTPException status %s", exc.status_code)
             return error_response(
                 ErrorCode.internal_error,
@@ -159,7 +161,7 @@ def install_error_handlers(app: FastAPI) -> None:
             )
         # Forward the original headers so a 405's RFC-required Allow header survives. Pass
         # exc.detail through (not str()) so a structured detail keeps its JSON shape; the
-        # reachable 404/405 details are plain strings.
+        # reachable 404/405 details are plain strings. A 401's WWW-Authenticate survives too.
         return error_response(
             code,
             {"error": code.value, "detail": exc.detail},
