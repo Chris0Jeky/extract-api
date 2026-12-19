@@ -162,12 +162,12 @@ secret, a public effect or spend. Nothing is provisioned until then.
 - [ ] **H7 Domain** (RUNBOOK 7), after buying deliverasoft.com: custom domain
   `api.deliverasoft.com` in Render plus its CNAME.
 
-## Owner decisions open
+## Owner decisions answered
 
-- [ ] **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
+- **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
   to a question capping the run at $20 on the credits). Invoice run done through the credits wrapper;
   a further paid run above that cap needs a new answer. Marked acted on the agent-hq card (PR #228);
-  open until someone other than the acting session runs `verify`.
+  verified there on 2026-12-18 by a second session.
 
 ## Cut line
 
