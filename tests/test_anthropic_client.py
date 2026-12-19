@@ -175,14 +175,37 @@ def test_text_concatenates_text_blocks_and_skips_others(monkeypatch):
     assert result.text == '{"a": 1}'
 
 
-def test_usage_none_yields_zero_cost(monkeypatch):
+def test_missing_usage_bills_the_ceiling_not_zero(monkeypatch):
+    # Issue #225: a message without usage was billed as $0, so the budget guard never
+    # advanced. It now bills the input ceiling and the request's max_tokens.
     message = _message()
     message.usage = None
     _install(monkeypatch, message=message)
-    result = AnthropicClient().complete(system="s", prompt="p", json_schema=SCHEMA)
-    assert result.tokens_in == 0
-    assert result.tokens_out == 0
-    assert result.cost_usd == 0.0
+    result = AnthropicClient().complete(
+        system="s" * 100, prompt="p" * 1000, json_schema=SCHEMA, max_tokens=500
+    )
+    assert result.tokens_in >= 1100
+    assert result.tokens_out == 500
+    expected = (result.tokens_in * 3.0 + 500 * 15.0) / 1_000_000
+    assert result.cost_usd == pytest.approx(expected)
+
+
+def test_missing_usage_on_a_truncation_still_bills_the_ceiling(monkeypatch):
+    message = _message(stop_reason="max_tokens")
+    message.usage = None
+    _install(monkeypatch, message=message)
+    with pytest.raises(ProviderTruncation) as caught:
+        AnthropicClient().complete(system="s", prompt="p", json_schema=SCHEMA, max_tokens=100)
+    assert caught.value.cost_usd > 0
+
+
+@pytest.mark.parametrize("bad", ["0", "0.0", "-0"])
+@pytest.mark.parametrize("name", ["ANTHROPIC_PRICE_IN_PER_M", "ANTHROPIC_PRICE_OUT_PER_M"])
+def test_zero_price_fails_loud(monkeypatch, name, bad):
+    # A zero price makes every billed call free to the budget guard (issue #225).
+    monkeypatch.setenv(name, bad)
+    with pytest.raises(ValueError, match="finite, positive"):
+        AnthropicClient()
 
 
 def test_model_missing_falls_back_to_configured(monkeypatch):
