@@ -8,6 +8,14 @@ conventional commits.
 This file is also the human-action backlog (`human_todo` in
 `.agent-harness/tier.json`); only Chris ticks its human-blocked items.
 
+## Owner inbox
+
+Generated from the agent-hq decision inbox, the only source for these items. Answer in the estate cockpit or in chat; agents regenerate the list with `py -3 scripts/decisions.py render --write <this file> --repo <id>` in agent-hq, never by hand.
+
+<!-- owner-inbox:begin (generated from agent-hq decisions; do not edit) -->
+No open owner decisions in the agent-hq inbox for this repository.
+<!-- owner-inbox:end -->
+
 ## M0 - kickoff (DONE)
 
 - [x] **T00 Scaffold + config + stubs.** pyproject (pinned, ADR 0001), Makefile,
@@ -154,12 +162,12 @@ secret, a public effect or spend. Nothing is provisioned until then.
 - [ ] **H7 Domain** (RUNBOOK 7), after buying deliverasoft.com: custom domain
   `api.deliverasoft.com` in Render plus its CNAME.
 
-## Owner decisions open
+## Owner decisions answered
 
-- [ ] **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
+- **extract-api-paid-accuracy-run-20261218** answered in chat on 2026-12-18 ("Approve the run",
   to a question capping the run at $20 on the credits). Invoice run done through the credits wrapper;
   a further paid run above that cap needs a new answer. Marked acted on the agent-hq card (PR #228);
-  open until someone other than the acting session runs `verify`.
+  verified there on 2026-12-18 by a second session.
 
 ## Cut line
 
