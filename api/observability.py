@@ -299,6 +299,8 @@ class RequestContextMiddleware:
             nonlocal status
             if message["type"] == "http.response.start":
                 status = message["status"]
+                # `headers` is optional in http.response.start (ASGI defaults it to empty).
+                message.setdefault("headers", [])
                 MutableHeaders(scope=message).append(REQUEST_ID_HEADER, rid)
             await send(message)
 
