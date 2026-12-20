@@ -78,7 +78,7 @@ by committed settings; these checks do not prove runtime activation.
 The #167 source archive remains on the owner host and
 is not included in the repository. #10 remains open for periodic currency audits;
 #32 remains a tripwire for future HTTPException paths that need an owner taxonomy
-decision.
+decision; a raised 401 already renders as `unauthorized`.
 
 The stale lockfile issue #6 and fixes tracked by #57, #79, #86, #87, and #91 have
 been resolved. Use current PR checks for exact test counts and coverage rather
