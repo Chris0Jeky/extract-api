@@ -144,6 +144,10 @@ def _int_env(name: str, default: str) -> int:
 _FRAMING_TOKENS = 256
 
 
+# Far above any context window. A larger count is malformed, and pricing it could overflow.
+_MAX_COUNT = 10**12
+
+
 def _token_count(usage: object, field: str, *, provider: str) -> int | None:
     """Read one usage count. None means the provider omitted it; a malformed value raises."""
     value = getattr(usage, field, None)
@@ -157,7 +161,7 @@ def _token_count(usage: object, field: str, *, provider: str) -> int | None:
             extra={"usage_missing": True},
         )
         return None
-    if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= _MAX_COUNT:
         # Do not echo an arbitrary upstream value into diagnostics.
         raise ValueError(f"invalid usage {field}")
     return value
