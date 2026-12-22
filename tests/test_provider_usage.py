@@ -43,7 +43,9 @@ def provider_response(request, monkeypatch):
 
 
 @pytest.mark.parametrize("field", ["input_tokens", "output_tokens"])
-@pytest.mark.parametrize("bad", [-1, True, "12", 1.5, float("nan"), float("inf"), "private-data"])
+@pytest.mark.parametrize(
+    "bad", [-1, 10**400, True, "12", 1.5, float("nan"), float("inf"), "private-data"]
+)
 def test_invalid_usage_is_a_provider_error(provider_response, field, bad):
     client, response = provider_response
     setattr(response.usage, field, bad)
@@ -70,13 +72,9 @@ def test_missing_usage_count_bills_its_ceiling(provider_response, field):
     assert result.cost_usd > 0.0
 
 
-@pytest.mark.parametrize("overflow", ["float", "integer"])
-def test_unrepresentable_usage_cost_is_a_provider_error(provider_response, overflow):
-    client, response = provider_response
-    if overflow == "float":
-        client.price_in_per_m = 1e308  # finite configuration, non-finite product
-    else:
-        response.usage.input_tokens = 10**400
+def test_unrepresentable_usage_cost_is_a_provider_error(provider_response):
+    client, _response = provider_response
+    client.price_in_per_m = 1e308  # finite configuration, non-finite product
     with pytest.raises(ProviderError, match="cost") as excinfo:
         client.complete(system="s", prompt="p", json_schema=SCHEMA)
     assert excinfo.value.cost_usd == 0.0
