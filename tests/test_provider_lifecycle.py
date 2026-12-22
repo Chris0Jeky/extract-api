@@ -297,14 +297,16 @@ def test_wire_bad_usage_preserves_prior_spend_and_failed_key_recovery(
         assert failed.json()["error"] == "provider_error"
         assert "private-usage-data" not in failed.text
         single_cost = 0.000045 if provider == "openai" else 0.00105
-        assert budget.spent_usd == pytest.approx(single_cost)
+        # The failed call was billed too, so it adds a ceiling to the first attempt's spend.
+        after_failure = budget.spent_usd
+        assert after_failure > single_cost
         assert store.get("test-key") is None
         assert len(local_provider.requests) == 2
         recovered = post(client, provider)
         assert recovered.status_code == 200
-        assert budget.spent_usd == pytest.approx(2 * single_cost)
+        assert budget.spent_usd == pytest.approx(after_failure + single_cost)
         assert post(client, provider).json()["meta"]["replayed"] is True
-        assert budget.spent_usd == pytest.approx(2 * single_cost)
+        assert budget.spent_usd == pytest.approx(after_failure + single_cost)
         assert len(local_provider.requests) == 3
 
 

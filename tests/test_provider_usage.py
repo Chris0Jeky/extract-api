@@ -50,18 +50,24 @@ def test_invalid_usage_is_a_provider_error(provider_response, field, bad):
     with pytest.raises(ProviderError) as excinfo:
         client.complete(system="s", prompt="p", json_schema=SCHEMA)
     assert excinfo.value.provider == client.provider
-    assert excinfo.value.cost_usd == 0.0  # malformed usage cannot establish this call's cost
+    # The response was billed, so the failure carries a ceiling cost to the budget guard.
+    assert excinfo.value.cost_usd > 0.0
     assert field in str(excinfo.value)
     assert "private-data" not in str(excinfo.value)
 
 
 @pytest.mark.parametrize("field", ["input_tokens", "output_tokens"])
-def test_missing_usage_count_preserves_zero_fallback(provider_response, field):
+def test_missing_usage_count_bills_its_ceiling(provider_response, field):
+    # Issue #225: a missing count is billed at its ceiling, never as zero, so the budget
+    # guard still advances. The reported count is kept for the other field.
     client, response = provider_response
     setattr(response.usage, field, None)
-    result = client.complete(system="s", prompt="p", json_schema=SCHEMA)
-    assert (result.tokens_in if field == "input_tokens" else result.tokens_out) == 0
-    assert result.cost_usd >= 0.0
+    result = client.complete(system="s", prompt="p", json_schema=SCHEMA, max_tokens=300)
+    if field == "input_tokens":
+        assert result.tokens_in > 100 and result.tokens_out == 50
+    else:
+        assert result.tokens_in == 100 and result.tokens_out == 300
+    assert result.cost_usd > 0.0
 
 
 @pytest.mark.parametrize("overflow", ["float", "integer"])

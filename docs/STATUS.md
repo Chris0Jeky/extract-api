@@ -12,8 +12,9 @@ repository behavior, not a deployed service or measured provider performance.
 
 Both provider adapters reject malformed token counts and overflowing/non-finite
 costs through `provider_error`, preserving known spend from previous attempts.
-Absent usage retains the documented zero fallback; unknown charges are not
-reconstructed. PDF text limits include the separators inserted between pages,
+A missing or malformed usage count is billed at a ceiling, never as zero (issue #225): the
+byte length of the text sent for input, the request's max_tokens for output.
+Prices must be positive. PDF text limits include the separators inserted between pages,
 including blank pages.
 
 The #46 metric work is complete. Exact null matches earn exact-match credit.
