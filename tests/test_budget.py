@@ -121,3 +121,35 @@ def test_budget_from_env_rejects_a_cap_beside_the_opt_out(monkeypatch):
     monkeypatch.setenv("EXTRACT_BUDGET_UNCAPPED", "1")
     with pytest.raises(ValueError, match="contradicts"):
         budget_from_env()
+
+
+def test_responses_without_usage_still_trip_the_cap(monkeypatch):
+    # Issue #225 end to end: a provider that omits usage on every response used to record
+    # $0 per call, so no number of calls ever reached the cap.
+    import types
+    from contextlib import nullcontext
+
+    import openai
+
+    from llm.client import OpenAIClient
+
+    response = types.SimpleNamespace(
+        output_text='{"ok": true}',
+        status="completed",
+        incomplete_details=None,
+        usage=None,
+        output=[],
+        model="m",
+        error=None,
+    )
+    create = types.SimpleNamespace(create=lambda **kwargs: response)
+    monkeypatch.setattr(
+        openai, "OpenAI", lambda **kwargs: nullcontext(types.SimpleNamespace(responses=create))
+    )
+    guard = BudgetGuard(0.01)
+    schema: dict[str, object] = {"type": "object", "properties": {}, "required": []}
+    with pytest.raises(ExtractError):
+        for _ in range(1000):
+            guard.check()
+            guard.add(OpenAIClient().complete(system="s", prompt="p", json_schema=schema).cost_usd)
+    assert guard.spent_usd >= 0.01

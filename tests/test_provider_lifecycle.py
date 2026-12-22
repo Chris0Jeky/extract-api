@@ -286,8 +286,9 @@ def test_wire_cancelled_openai_response_is_retryable(local_provider, tmp_path):
 @pytest.mark.parametrize("provider", ["openai", "anthropic"])
 @pytest.mark.parametrize("step", ["negative_usage", "invalid_usage"])
 def test_wire_bad_usage_preserves_prior_spend_and_failed_key_recovery(
-    local_provider, tmp_path, provider, step
+    local_provider, tmp_path, monkeypatch, provider, step
 ):
+    monkeypatch.setattr("llm.client._input_token_ceiling", lambda *_args: 1000)
     store = SqliteIdempotencyStore(str(tmp_path / "idem.sqlite"))
     budget = BudgetGuard(1.0)
     local_provider.steps.extend(["invalid", step])
@@ -297,14 +298,22 @@ def test_wire_bad_usage_preserves_prior_spend_and_failed_key_recovery(
         assert failed.json()["error"] == "provider_error"
         assert "private-usage-data" not in failed.text
         single_cost = 0.000045 if provider == "openai" else 0.00105
-        assert budget.spent_usd == pytest.approx(single_cost)
+        # Both calls were billed: the first at its reported usage, the failed one with a
+        # ceiling in place of its malformed count.
+        price_in, price_out = (0.15, 0.60) if provider == "openai" else (3.0, 15.0)
+        sent = local_provider.requests[1]
+        max_tokens = sent["max_output_tokens" if provider == "openai" else "max_tokens"]
+        tokens_in, tokens_out = (1000, 50) if step == "negative_usage" else (100, max_tokens)
+        failed_cost = (tokens_in * price_in + tokens_out * price_out) / 1_000_000
+        after_failure = single_cost + failed_cost
+        assert budget.spent_usd == pytest.approx(after_failure)
         assert store.get("test-key") is None
         assert len(local_provider.requests) == 2
         recovered = post(client, provider)
         assert recovered.status_code == 200
-        assert budget.spent_usd == pytest.approx(2 * single_cost)
+        assert budget.spent_usd == pytest.approx(after_failure + single_cost)
         assert post(client, provider).json()["meta"]["replayed"] is True
-        assert budget.spent_usd == pytest.approx(2 * single_cost)
+        assert budget.spent_usd == pytest.approx(after_failure + single_cost)
         assert len(local_provider.requests) == 3
 
 
