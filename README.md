@@ -206,7 +206,7 @@ docker compose up -d      # builds the image, serves on :8200, healthcheck hits 
 Check that `GET /readyz` reports `caller_auth_configured: true` before testing
 extractions. A green liveness check alone does not verify caller-key setup.
 
-The image is `python:3.13-slim` with runtime dependencies installed by uv 0.13.13 from the
+The image is `python:3.13-slim` with runtime dependencies installed by uv 0.14.0 from the
 committed `uv.lock` (`--locked`, without development dependencies). A stale lock fails the image
 build rather than resolving project ranges. No OCR system libraries are installed by design.
 Provider routing is env-only, so the future gateway migration is a change to `.env`
