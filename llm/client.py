@@ -145,7 +145,7 @@ _FRAMING_TOKENS = 256
 
 
 def _token_count(usage: object, field: str, *, provider: str) -> int | None:
-    """Read one usage count. None means the provider omitted it; malformed values fail loud."""
+    """Read one usage count. None means the provider omitted it; a malformed value raises."""
     value = getattr(usage, field, None)
     if value is None:
         # The billed amount is unknown (issue #225): the caller bills a ceiling instead of $0,
@@ -159,7 +159,7 @@ def _token_count(usage: object, field: str, *, provider: str) -> int | None:
         return None
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         # Do not echo an arbitrary upstream value into diagnostics.
-        raise ProviderError(provider=provider, detail=f"invalid usage {field}")
+        raise ValueError(f"invalid usage {field}")
     return value
 
 
@@ -179,19 +179,23 @@ def _billed_tokens(
     provider: str,
     input_ceiling: int,
     max_tokens: int,
-) -> tuple[int, int]:
-    """Input and output tokens to bill: the reported counts, else a ceiling (issue #225).
+) -> tuple[int, int, str | None]:
+    """Input and output tokens to bill, and what was malformed about the usage, if anything.
 
-    A missing count is never billed as zero: that let spend bypass the budget guard. The
-    input ceiling bounds the text sent and the output ceiling is the request's own
-    max_tokens, so an unknown charge can only be over-counted, never under-counted.
+    A missing or malformed count is never billed as zero: that let spend bypass the budget
+    guard (issue #225). The input ceiling bounds the text sent and the output ceiling is the
+    request's own max_tokens, so an unknown charge can only be over-counted. The caller
+    prices the call first, then fails loud on malformed usage with that cost attached.
     """
-    tokens_in = _token_count(usage, "input_tokens", provider=provider)
-    tokens_out = _token_count(usage, "output_tokens", provider=provider)
-    return (
-        input_ceiling if tokens_in is None else tokens_in,
-        max_tokens if tokens_out is None else tokens_out,
-    )
+    billed: list[int] = []
+    invalid: str | None = None
+    for field, ceiling in (("input_tokens", input_ceiling), ("output_tokens", max_tokens)):
+        try:
+            count = _token_count(usage, field, provider=provider)
+        except ValueError as exc:
+            count, invalid = None, invalid or str(exc)
+        billed.append(ceiling if count is None else count)
+    return billed[0], billed[1], invalid
 
 
 def _token_cost(
@@ -328,13 +332,15 @@ class OpenAIClient:
         # Read usage and price the call BEFORE the failure ladder: a refusal or a
         # truncation is a completed, BILLED response, so its cost must be attached to the
         # raised error or the budget guard would under-count the most expensive failures.
-        tokens_in, tokens_out = _billed_tokens(
+        tokens_in, tokens_out, invalid_usage = _billed_tokens(
             getattr(response, "usage", None),
             provider=self.provider,
             input_ceiling=_input_token_ceiling(system, prompt, sent_schema),
             max_tokens=max_tokens,
         )
         cost_usd = self._cost_usd(tokens_in, tokens_out)
+        if invalid_usage is not None:
+            raise ProviderError(provider=self.provider, detail=invalid_usage, cost_usd=cost_usd)
 
         status = getattr(response, "status", None)
         # Fail loud on every non-success outcome, in order, so a provider fault is
@@ -465,7 +471,7 @@ class AnthropicClient:
         # Read usage and price the call BEFORE the failure ladder, mirroring the OpenAI
         # path: a refusal or a truncation is a completed, BILLED response, so its cost is
         # attached to the raised error and the budget guard does not under-count it.
-        tokens_in, tokens_out = _billed_tokens(
+        tokens_in, tokens_out, invalid_usage = _billed_tokens(
             getattr(response, "usage", None),
             provider=self.provider,
             input_ceiling=_input_token_ceiling(system, prompt, sent_schema),
@@ -478,6 +484,8 @@ class AnthropicClient:
             price_in_per_m=self.price_in_per_m,
             price_out_per_m=self.price_out_per_m,
         )
+        if invalid_usage is not None:
+            raise ProviderError(provider=self.provider, detail=invalid_usage, cost_usd=cost_usd)
 
         stop_reason = getattr(response, "stop_reason", None)
         # Fail loud on every non-success stop, in order, so a provider fault is never

@@ -164,8 +164,9 @@ uv sync --locked --extra dev
 uv run make smoke
 ```
 
-The smoke starts the API in-process with a temporary SQLite store, fixture
-responses and a throwaway caller key. No `.env`, running server or provider
+The first command downloads the dependencies, so it needs a network connection once.
+The smoke itself is offline: it starts the API in-process with a temporary
+SQLite store, fixture responses and a throwaway caller key. No `.env`, running server or provider
 credentials are needed. It checks liveness, caller authentication, extraction,
 strict validation and idempotent replay. See the
 [manual verification guide](docs/testing/MANUAL_VERIFICATION.md) for further checks.

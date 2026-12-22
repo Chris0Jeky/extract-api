@@ -50,7 +50,8 @@ def test_invalid_usage_is_a_provider_error(provider_response, field, bad):
     with pytest.raises(ProviderError) as excinfo:
         client.complete(system="s", prompt="p", json_schema=SCHEMA)
     assert excinfo.value.provider == client.provider
-    assert excinfo.value.cost_usd == 0.0  # malformed usage cannot establish this call's cost
+    # The response was billed, so the failure carries a ceiling cost to the budget guard.
+    assert excinfo.value.cost_usd > 0.0
     assert field in str(excinfo.value)
     assert "private-data" not in str(excinfo.value)
 
