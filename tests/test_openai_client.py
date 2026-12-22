@@ -151,14 +151,40 @@ def test_empty_completion_raises_provider_error(monkeypatch):
         OpenAIClient().complete(system="s", prompt="p", json_schema=SCHEMA)
 
 
-def test_usage_none_yields_zero_cost(monkeypatch):
+def test_missing_usage_bills_the_ceiling_not_zero(monkeypatch):
+    # Issue #225: a response without usage was billed as $0, so the budget guard never
+    # advanced. The input ceiling is the byte length of the text sent plus framing; the
+    # output ceiling is the request's max_tokens.
     response = _response()
     response.usage = None
     _install(monkeypatch, response=response)
-    result = OpenAIClient().complete(system="s", prompt="p", json_schema=SCHEMA)
-    assert result.tokens_in == 0
-    assert result.tokens_out == 0
-    assert result.cost_usd == 0.0
+    result = OpenAIClient().complete(
+        system="s" * 100, prompt="p" * 1000, json_schema=SCHEMA, max_tokens=500
+    )
+    assert result.tokens_in >= 1100
+    assert result.tokens_out == 500
+    expected = (result.tokens_in * 0.15 + 500 * 0.60) / 1_000_000  # conftest prices
+    assert result.cost_usd == pytest.approx(expected)
+    assert result.cost_usd > 0
+
+
+def test_one_missing_usage_field_bills_its_ceiling_only(monkeypatch):
+    response = _response()
+    response.usage = types.SimpleNamespace(input_tokens=None, output_tokens=50)
+    _install(monkeypatch, response=response)
+    result = OpenAIClient().complete(system="s", prompt="p" * 1000, json_schema=SCHEMA)
+    assert result.tokens_in >= 1000
+    assert result.tokens_out == 50
+
+
+def test_missing_usage_on_a_refusal_still_bills_the_ceiling(monkeypatch):
+    refusal_part = types.SimpleNamespace(type="refusal", refusal="no")
+    response = _response(output=[types.SimpleNamespace(content=[refusal_part])], text="")
+    response.usage = None
+    _install(monkeypatch, response=response)
+    with pytest.raises(ProviderRefusal) as caught:
+        OpenAIClient().complete(system="s", prompt="p", json_schema=SCHEMA, max_tokens=100)
+    assert caught.value.cost_usd > 0
 
 
 def test_model_missing_falls_back_to_configured(monkeypatch):
@@ -200,13 +226,14 @@ def test_missing_price_env_fails_loud(monkeypatch):
         OpenAIClient()
 
 
-@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "Infinity", "-0.5"])
-def test_non_finite_or_negative_price_fails_loud(monkeypatch, bad):
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "Infinity", "-0.5", "0", "0.0", "-0"])
+@pytest.mark.parametrize("name", ["OPENAI_PRICE_IN_PER_M", "OPENAI_PRICE_OUT_PER_M"])
+def test_non_finite_negative_or_zero_price_fails_loud(monkeypatch, name, bad):
     # A non-finite/negative price would feed invalid spend into cost_usd and the budget
-    # guard (nan never trips the cap; a negative cost reduces committed spend -> fail-open).
-    # Reject it loudly at construction, mirroring budget_from_env's EXTRACT_BUDGET_USD check.
-    monkeypatch.setenv("OPENAI_PRICE_IN_PER_M", bad)
-    with pytest.raises(ValueError, match="finite, non-negative"):
+    # guard (nan never trips the cap; a negative cost reduces committed spend -> fail-open),
+    # and a zero price makes every billed call free to the guard (issue #225).
+    monkeypatch.setenv(name, bad)
+    with pytest.raises(ValueError, match="finite, positive"):
         OpenAIClient()
 
 

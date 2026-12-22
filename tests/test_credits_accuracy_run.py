@@ -346,7 +346,7 @@ def test_missing_provider_usage_is_counted_as_unknown_spend() -> None:
     with cr.missing_usage_counter() as missing:
         usage = SimpleNamespace(output_tokens=5)
         assert llm_client._token_count(usage, "output_tokens", provider="x") == 5
-        assert llm_client._token_count(SimpleNamespace(), "input_tokens", provider="openai") == 0
+        assert llm_client._token_count(SimpleNamespace(), "input_tokens", provider="openai") is None
     assert missing.count == 1
     assert llm_client._token_count is real
 
