@@ -79,11 +79,17 @@ def test_probe_commits_one_fixed_row(store, tmp_path):
         assert conn.execute("SELECT COUNT(*) FROM readiness_probe").fetchone() == (1,)
 
 
-def test_read_only_store_is_not_ready(store, tmp_path):
+def test_read_only_store_is_not_ready(store, tmp_path, monkeypatch):
     # The failure a root-owned or read-only disk produces: reads work, writes do not.
     db = tmp_path / "ready.sqlite"
     os.chmod(db, stat.S_IREAD)
+    if os.access(db, os.W_OK):
+        # Root ignores the mode bits, so ask SQLite for the same refusal.
+        monkeypatch.setattr(
+            store, "_connect", lambda: sqlite3.connect(f"{db.as_uri()}?mode=ro", uri=True)
+        )
     try:
+        assert store.get("absent") is None
         client = TestClient(create_app(idempotency_store=store), raise_server_exceptions=False)
         resp = client.get("/readyz")
     finally:
