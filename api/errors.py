@@ -147,10 +147,25 @@ def install_error_handlers(app: FastAPI) -> None:
         # Framework routing errors (404 unknown route, 405 wrong method) carry a taxonomy
         # code too (issue #28), so every non-200 has exactly one code. A raised 401 keeps
         # its status as `unauthorized` (issue #32) instead of degrading to a 500.
+        if exc.status_code == 400 and isinstance(exc.__cause__, (ValueError, RecursionError)):
+            # FastAPI wraps whatever reading the body raised, bar a JSON syntax error, in a
+            # 400. These causes are json.loads refusing the caller's bytes: undecodable text,
+            # an integer past the digit limit, nesting past the recursion limit. So this is a
+            # malformed request and renders like one. Any other cause (a disconnect, a fault
+            # here) is not the caller's bytes and takes the logged fallback below. Log the
+            # cause's class name only: a decode error's text quotes the body.
+            logger.warning("unreadable request body: %s", type(exc.__cause__).__name__)
+            return error_response(
+                ErrorCode.validation_failed,
+                {
+                    "error": ErrorCode.validation_failed.value,
+                    "detail": "request validation failed",
+                },
+            )
         code = _CODE_BY_HTTP_STATUS.get(exc.status_code)
         if code is None:
-            # Unreachable today: this app only ever raises framework 404/405 (a wrong
-            # Content-Type is a 422 RequestValidationError, not a 415). If a future path
+            # Reached today only by a body read that failed for another reason (above); a wrong
+            # Content-Type is a 422 RequestValidationError, not a 415. If a future path
             # raises a status with no taxonomy code (403, for one), log it and degrade to a
             # sanitized internal_error rather than leaking exc.detail or inventing a code.
             # A new code needs owner approval; add it here when one is approved (issue #32).
