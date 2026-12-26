@@ -174,7 +174,9 @@ def _store_from_env() -> IdempotencyStore:
         raise ValueError(f"env IDEMPOTENCY_REQUIRE_PERSISTENT_MOUNT={raw_require!r} must be 0 or 1")
     return SqliteIdempotencyStore(
         os.environ.get("IDEMPOTENCY_DB_PATH", "idempotency.sqlite"),
-        int(os.environ.get("IDEMPOTENCY_TTL_HOURS", "24")),
+        # 0 or less would expire every row at once: nothing replays, and each retry of a key
+        # pays for another provider call while /readyz still says ready.
+        _positive_int_env("IDEMPOTENCY_TTL_HOURS", "24"),
         require_persistent_mount=raw_require == "1",
     )
 
