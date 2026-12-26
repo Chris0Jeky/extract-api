@@ -135,7 +135,8 @@ class ProviderHandler(BaseHTTPRequestHandler):
 @pytest.fixture
 def local_provider(monkeypatch):
     server = LocalProvider()
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    # shutdown() waits for the next poll; the default 0.5s poll cost every test here that long.
+    thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
     thread.start()
     monkeypatch.setenv("LLM_BASE_URL", f"http://127.0.0.1:{server.server_port}/v1")
     monkeypatch.setenv("LLM_API_KEY", "synthetic-provider-key")

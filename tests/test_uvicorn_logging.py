@@ -107,6 +107,8 @@ def test_uvicorn_default_logging_is_redacted_json(tmp_path, access):
         proc.wait(timeout=15)
         for reader in readers:
             reader.join(timeout=5)
+        proc.stdout.close()
+        proc.stderr.close()
     combined = "".join(seen["out"] + seen["err"])
     assert CANARY not in combined, combined[-1500:]
     lines = [line for line in combined.splitlines() if line.strip()]
