@@ -30,15 +30,15 @@ def _step(job: dict[str, Any], name: str) -> dict[str, Any]:
     return next(step for step in job["steps"] if step.get("name") == name)
 
 
-@pytest.mark.parametrize("filename", ["image.yml", "deploy.yml"])
-def test_new_workflows_pin_third_party_actions(filename: str) -> None:
-    # The existing ci.yml gitleaks tag is outside this focused promotion slice.
-    source = (_WORKFLOWS / filename).read_text(encoding="utf-8")
-    references = re.findall(r"^\s+(?:- )?uses: (\S+)", source, flags=re.MULTILINE)
+@pytest.mark.parametrize("path", sorted(_WORKFLOWS.glob("*.y*ml")), ids=lambda path: path.name)
+def test_every_action_is_pinned_to_a_commit(path: Path) -> None:
+    # A tag can be moved to other code after review; a commit SHA cannot. The trailing
+    # comment names the version, which is also what Dependabot reads and updates.
+    source = path.read_text(encoding="utf-8")
+    references = re.findall(r"^\s+(?:- )?uses: *(.+)$", source, flags=re.MULTILINE)
     assert references
     for reference in references:
-        if not reference.startswith("actions/"):
-            assert re.fullmatch(r"[\w/-]+@[0-9a-f]{40}", reference), reference
+        assert re.fullmatch(r"[\w./-]+@[0-9a-f]{40} # \S+", reference), reference
     assert "\N{EM DASH}" not in source
 
 

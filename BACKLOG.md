@@ -5,4 +5,4 @@ that the 2026-12-18 estate sweep closed (owner decision round 11); the closed is
 
 ## From the 2026-12-18 issue sweep
 
-- [ ] Pin remaining GitHub Actions refs by SHA (ci.yml, dependabot-auto-merge.yml) (#211, filed 2026-11-21)
+- [x] Pin remaining GitHub Actions refs by SHA (ci.yml, dependabot-triage.yml, formerly dependabot-auto-merge.yml) (#211, filed 2026-11-21)
