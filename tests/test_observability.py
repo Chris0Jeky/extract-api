@@ -445,15 +445,17 @@ def test_lifespan_scope_passes_through_the_middleware(client_factory):
         assert client.get("/healthz").status_code == 200
 
 
-def test_lone_surrogate_content_is_sized_not_a_500(monkeypatch, client_factory, logs):
-    # JSON "D800" decodes to a lone surrogate; plain .encode() raised on it.
+def test_lone_surrogate_content_is_refused_and_logged(client_factory, logs):
+    # JSON "\ud800" decodes to a lone surrogate, which has no UTF-8 encoding: no real provider
+    # call could carry it, so it is refused as a malformed request, with its access line.
     raw = rb'{"doc_type": "invoice", "content": "\ud800"}'
-    resp = client_factory(_Scripted([VALID]), monkeypatch).post(
+    resp = client_factory().post(
         "/v1/extract", content=raw, headers={"Content-Type": "application/json"}
     )
-    assert resp.status_code == 200
+    assert resp.status_code == 422
     (line,) = logs.access()
-    assert line["content_bytes"] == 3
+    _assert_full_extract_set(line)
+    assert line["status"] == 422 and line["result"] == "validation_failed"
 
 
 def _assert_full_extract_set(line: dict) -> None:
