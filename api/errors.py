@@ -56,10 +56,8 @@ STATUS_BY_CODE: dict[ErrorCode, int] = {
 }
 
 # Raised HTTPException statuses we render with their own taxonomy code, so a client error
-# stays a client error (issue #32). A 400 (an unreadable body) joins the other malformed
-# requests at validation_failed's 422. Any status without a code degrades to internal_error.
+# keeps its client status (issue #32). Any status without a code degrades to internal_error.
 _CODE_BY_HTTP_STATUS: dict[int, ErrorCode] = {
-    400: ErrorCode.validation_failed,
     401: ErrorCode.unauthorized,
     404: ErrorCode.not_found,
     405: ErrorCode.method_not_allowed,
@@ -149,10 +147,25 @@ def install_error_handlers(app: FastAPI) -> None:
         # Framework routing errors (404 unknown route, 405 wrong method) carry a taxonomy
         # code too (issue #28), so every non-200 has exactly one code. A raised 401 keeps
         # its status as `unauthorized` (issue #32) instead of degrading to a 500.
+        if exc.status_code == 400 and isinstance(exc.__cause__, (ValueError, RecursionError)):
+            # FastAPI wraps whatever reading the body raised, bar a JSON syntax error, in a
+            # 400. These causes are json.loads refusing the caller's bytes: undecodable text,
+            # an integer past the digit limit, nesting past the recursion limit. So this is a
+            # malformed request and renders like one. Any other cause (a disconnect, a fault
+            # here) is not the caller's bytes and takes the logged fallback below. Log the
+            # cause's class name only: a decode error's text quotes the body.
+            logger.warning("unreadable request body: %s", type(exc.__cause__).__name__)
+            return error_response(
+                ErrorCode.validation_failed,
+                {
+                    "error": ErrorCode.validation_failed.value,
+                    "detail": "request validation failed",
+                },
+            )
         code = _CODE_BY_HTTP_STATUS.get(exc.status_code)
         if code is None:
-            # Unreachable today: this app raises only the statuses mapped above (a wrong
-            # Content-Type is a 422 RequestValidationError, not a 415). If a future path
+            # Reached today only by a body read that failed for another reason (above); a wrong
+            # Content-Type is a 422 RequestValidationError, not a 415. If a future path
             # raises a status with no taxonomy code (403, for one), log it and degrade to a
             # sanitized internal_error rather than leaking exc.detail or inventing a code.
             # A new code needs owner approval; add it here when one is approved (issue #32).
@@ -160,15 +173,6 @@ def install_error_handlers(app: FastAPI) -> None:
             return error_response(
                 ErrorCode.internal_error,
                 {"error": ErrorCode.internal_error.value, "detail": "internal error"},
-            )
-        if exc.status_code == 400:
-            # FastAPI raises this for a body that json.loads rejects with anything but a
-            # JSONDecodeError: bytes that are not UTF-8, nesting past the recursion limit, an
-            # integer past the digit limit. It is a malformed request, so it renders exactly
-            # like one. The cause's class name is logged, never its text, which can quote it.
-            logger.warning("unreadable request body: %s", type(exc.__cause__).__name__)
-            return error_response(
-                code, {"error": code.value, "detail": "request validation failed"}
             )
         # Forward the original headers so a 405's RFC-required Allow header survives. Pass
         # exc.detail through (not str()) so a structured detail keeps its JSON shape; the

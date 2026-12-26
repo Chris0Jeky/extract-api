@@ -55,7 +55,7 @@ Body: {
 
 422 Unprocessable Entity (pre-request validation):
 { "error": "validation_failed", "detail": "request validation failed" }
-// Malformed requests (a body that is not UTF-8 included) and empty or oversized content
+// Malformed requests (a body that cannot be decoded included) and empty or oversized content
 // fail before any provider call.
 // Only the terminal provider-validation 422 includes cost_usd.
 // Harness reports split successful/failed request spend. If a failed response omits

@@ -7,6 +7,7 @@ import logging
 
 import pytest
 from fastapi.testclient import TestClient
+from starlette.requests import Request
 
 from api.idempotency import SqliteIdempotencyStore
 from api.main import create_app
@@ -74,11 +75,23 @@ def test_a_body_that_cannot_be_parsed_is_validation_failed(body, caplog):
     assert logged[0].exc_info is None  # the class name only: a decode error quotes the body
 
 
+def test_a_fault_while_reading_the_body_is_not_blamed_on_the_caller(monkeypatch):
+    # FastAPI wraps any exception from the body read in the same HTTPException(400).
+    async def broken(_self):
+        raise MemoryError
+
+    monkeypatch.setattr(Request, "body", broken)
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    r = client.post("/v1/extract", json={"doc_type": "invoice", "content": "doc"}, headers=AUTH)
+    assert r.status_code == 500
+    assert r.json() == {"error": "internal_error", "detail": "internal error"}
+
+
 @pytest.mark.parametrize("field", ["content", "schema_version"])
 @pytest.mark.parametrize("headers", [{}, {"Idempotency-Key": "surrogate"}], ids=["no_key", "key"])
 def test_a_lone_surrogate_is_validation_failed(field, headers, tmp_path):
-    # Valid JSON, but the string has no UTF-8 encoding: the idempotency hash and the provider
-    # SDK both raised on it, and the caller saw a 500.
+    # Valid JSON, but the string has no UTF-8 encoding: hashing it for the idempotency key or
+    # sending it to a provider raises, which would read as a fault of this service (500).
     store = SqliteIdempotencyStore(str(tmp_path / "i.sqlite"))
     client = TestClient(create_app(idempotency_store=store), raise_server_exceptions=False)
     payload = {"doc_type": "invoice", "content": "doc", field: "\ud800"}
