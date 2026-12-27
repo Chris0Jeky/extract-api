@@ -100,3 +100,30 @@ def test_a_malformed_requirement_fails_loud(tmp_path, monkeypatch):
     monkeypatch.setenv("IDEMPOTENCY_REQUIRE_PERSISTENT_MOUNT", "yes")
     resp = TestClient(create_app(), raise_server_exceptions=False).get("/readyz")
     assert resp.status_code == 500
+
+
+@pytest.mark.parametrize("raw", ["0", "-1", "", "24h", "1.5"])
+def test_an_unusable_idempotency_ttl_is_not_ready(raw, tmp_path, monkeypatch, caplog):
+    # A TTL of 0 or less expires every row at once, so a retried key silently pays again.
+    monkeypatch.setenv("IDEMPOTENCY_DB_PATH", str(tmp_path / "i.sqlite"))
+    monkeypatch.setenv("IDEMPOTENCY_TTL_HOURS", raw)
+    client = TestClient(create_app(), raise_server_exceptions=False)
+    resp = client.get("/readyz")
+    assert resp.status_code == 500
+    assert resp.json() == {
+        "error": "internal_error",
+        "detail": "the idempotency store is not ready",
+    }
+    assert "IDEMPOTENCY_TTL_HOURS must be a positive integer" in caplog.text
+    keyed = client.post(
+        "/v1/extract",
+        json={"doc_type": "invoice", "content": "doc"},
+        headers={**AUTH, "Idempotency-Key": "k"},
+    )
+    assert keyed.status_code == 500
+
+
+def test_a_positive_idempotency_ttl_is_ready(tmp_path, monkeypatch):
+    monkeypatch.setenv("IDEMPOTENCY_DB_PATH", str(tmp_path / "i.sqlite"))
+    monkeypatch.setenv("IDEMPOTENCY_TTL_HOURS", "1")
+    assert TestClient(create_app()).get("/readyz").status_code == 200

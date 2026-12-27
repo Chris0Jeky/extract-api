@@ -78,8 +78,9 @@ conditional on floor or integrity/gate changes. The vendored floor is not wired
 by committed settings; these checks do not prove runtime activation.
 The #167 source archive remains on the owner host and
 is not included in the repository. #10 remains open for periodic currency audits;
-#32 remains a tripwire for future HTTPException paths that need an owner taxonomy
-decision; a raised 401 already renders as `unauthorized`.
+#32 remains a tripwire for future HTTPException paths (403, for one) that need an owner taxonomy
+decision; a raised 401 already renders as `unauthorized`, and a request body
+that cannot be decoded as `validation_failed`.
 
 The stale lockfile issue #6 and fixes tracked by #57, #79, #86, #87, and #91 have
 been resolved. Use current PR checks for exact test counts and coverage rather
