@@ -33,7 +33,7 @@ def _step(job: dict[str, Any], name: str) -> dict[str, Any]:
 def _uses(node: Any) -> list[str]:
     """Every `uses` value in a parsed workflow, however the YAML spells it."""
     if isinstance(node, dict):
-        found = [node["uses"]] if isinstance(node.get("uses"), str) else []
+        found = [v for k, v in node.items() if k.lower() == "uses" and isinstance(v, str)]
         return found + [ref for value in node.values() for ref in _uses(value)]
     if isinstance(node, list):
         return [ref for item in node for ref in _uses(item)]
@@ -54,8 +54,9 @@ def test_every_action_is_pinned_to_a_commit(path: Path) -> None:
 
 
 def test_the_pin_check_sees_every_spelling_of_uses() -> None:
-    steps = "jobs: {a: {steps: [{uses: a/b@v1}, {'uses': c/d@v2}]}, b: {uses: e/f/g.yml@v3}}"
-    assert _uses(yaml.load(steps, Loader=yaml.BaseLoader)) == ["a/b@v1", "c/d@v2", "e/f/g.yml@v3"]
+    steps = "{a: [{uses: a/b@v1}, {'uses': c/d@v2}, {Uses: g/h@v4}], b: {uses: e/f.yml@v3}}"
+    found = _uses(yaml.load(steps, Loader=yaml.BaseLoader))
+    assert found == ["a/b@v1", "c/d@v2", "g/h@v4", "e/f.yml@v3"]
 
 
 def test_image_pr_build_is_read_only_and_never_logs_in_or_pushes() -> None:
