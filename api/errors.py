@@ -7,6 +7,7 @@ schema layer can map onto it freely.
 from __future__ import annotations
 
 import logging
+import traceback
 from enum import StrEnum
 
 from fastapi import FastAPI, Request
@@ -99,6 +100,14 @@ def error_response(
     return JSONResponse(status_code=STATUS_BY_CODE[code], content=body, headers=headers)
 
 
+def _refused_by_json(exc: BaseException | None) -> bool:
+    """Whether json.loads refused the bytes, as opposed to the body read itself failing."""
+    return isinstance(exc, (ValueError, RecursionError)) and any(
+        frame.f_globals.get("__name__") in ("json", "json.decoder")
+        for frame, _ in traceback.walk_tb(exc.__traceback__)
+    )
+
+
 def install_error_handlers(app: FastAPI) -> None:
     """Register taxonomy-aware handlers so every error body has one ErrorCode."""
 
@@ -147,7 +156,7 @@ def install_error_handlers(app: FastAPI) -> None:
         # Framework routing errors (404 unknown route, 405 wrong method) carry a taxonomy
         # code too (issue #28), so every non-200 has exactly one code. A raised 401 keeps
         # its status as `unauthorized` (issue #32) instead of degrading to a 500.
-        if exc.status_code == 400 and isinstance(exc.__cause__, (ValueError, RecursionError)):
+        if exc.status_code == 400 and _refused_by_json(exc.__cause__):
             # FastAPI wraps whatever reading the body raised, bar a JSON syntax error, in a
             # 400. These causes are json.loads refusing the caller's bytes: undecodable text,
             # an integer past the digit limit, nesting past the recursion limit. So this is a

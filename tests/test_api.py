@@ -75,10 +75,11 @@ def test_a_body_that_cannot_be_parsed_is_validation_failed(body, caplog):
     assert logged[0].exc_info is None  # the class name only: a decode error quotes the body
 
 
-def test_a_fault_while_reading_the_body_is_not_blamed_on_the_caller(monkeypatch):
+@pytest.mark.parametrize("fault", [MemoryError(), ValueError("I/O operation on closed file")])
+def test_a_fault_while_reading_the_body_is_not_blamed_on_the_caller(fault, monkeypatch):
     # FastAPI wraps any exception from the body read in the same HTTPException(400).
     async def broken(_self):
-        raise MemoryError
+        raise fault
 
     monkeypatch.setattr(Request, "body", broken)
     client = TestClient(create_app(), raise_server_exceptions=False)
