@@ -227,8 +227,8 @@ def note_request(request: ExtractRequest, *, keyed: bool) -> None:
         schema_version=request.schema_version,
         provider_requested=request.provider,
         content_kind="pdf" if request.content_format == "pdf_base64" else "text",
-        # surrogatepass: a lone JSON surrogate must size, not raise.
-        content_bytes=len(request.content.encode("utf-8", "surrogatepass")),
+        # Cannot raise: ExtractRequest refuses content that has no UTF-8 encoding.
+        content_bytes=len(request.content.encode("utf-8")),
         idempotency_keyed=keyed,
         replayed=False,
     )
